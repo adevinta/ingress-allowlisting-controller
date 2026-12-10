@@ -7,7 +7,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	log "github.com/adevinta/go-log-toolkit"
+	log "github.com/runetes/go-log-toolkit"
 	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 

@@ -8,7 +8,7 @@ import (
 	netv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	log "github.com/adevinta/go-log-toolkit"
+	log "github.com/runetes/go-log-toolkit"
 	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 

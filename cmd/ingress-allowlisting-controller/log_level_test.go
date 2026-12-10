@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	log "github.com/adevinta/go-log-toolkit"
+	log "github.com/runetes/go-log-toolkit"
 	"github.com/stretchr/testify/assert"
 )
 

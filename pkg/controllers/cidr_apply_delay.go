@@ -10,8 +10,8 @@ import (
 	"sort"
 	"time"
 
-	log "github.com/adevinta/go-log-toolkit"
 	"github.com/prometheus/client_golang/prometheus"
+	log "github.com/runetes/go-log-toolkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/metrics"
 

@@ -3,7 +3,7 @@ package writers
 import (
 	"context"
 
-	log "github.com/adevinta/go-log-toolkit"
+	log "github.com/runetes/go-log-toolkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"

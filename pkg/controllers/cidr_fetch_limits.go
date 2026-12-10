@@ -7,8 +7,8 @@ import (
 	"io"
 	"time"
 
-	log "github.com/adevinta/go-log-toolkit"
 	"github.com/google/cel-go/interpreter"
+	log "github.com/runetes/go-log-toolkit"
 )
 
 // Guardrails for EXTERNAL (HTTP-fetched) CIDR sources.

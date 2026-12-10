@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	k8s "github.com/adevinta/go-k8s-toolkit"
-	"github.com/adevinta/go-testutils-toolkit"
+	k8s "github.com/runetes/go-k8s-toolkit"
+	"github.com/runetes/go-testutils-toolkit"
 	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers"
 	"github.com/stretchr/testify/assert"

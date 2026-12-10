@@ -40,7 +40,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	log "github.com/adevinta/go-log-toolkit"
+	log "github.com/runetes/go-log-toolkit"
 	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers"
 	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
 	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"

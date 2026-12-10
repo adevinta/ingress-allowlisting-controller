@@ -5,13 +5,13 @@ go 1.27.0
 toolchain go1.27.4
 
 require (
-	github.com/adevinta/go-k8s-toolkit v0.0.0-20240913131011-109953036918
-	github.com/adevinta/go-log-toolkit v0.0.0-20241010122356-50ef5e036d19
-	github.com/adevinta/go-testutils-toolkit v0.0.0-20240913074508-af35ec32d0a7
 	github.com/go-logr/logr v1.4.4
 	github.com/google/cel-go v0.31.0
 	github.com/google/uuid v1.6.0
 	github.com/prometheus/client_golang v1.25.0
+	github.com/runetes/go-k8s-toolkit v0.0.0-20261210164650-74fee41729fc
+	github.com/runetes/go-log-toolkit v0.0.0-20261210164716-ea8c9e8f3aec
+	github.com/runetes/go-testutils-toolkit v0.0.0-20261210164743-bda33c358728
 	github.com/stretchr/testify v1.12.1
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
@@ -31,7 +31,6 @@ require (
 
 require (
 	cel.dev/expr v0.25.3 // indirect
-	github.com/adevinta/go-system-toolkit v0.0.0-20240912143443-133d8c380cfc // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/blang/semver/v4 v4.0.0 // indirect
@@ -76,6 +75,7 @@ require (
 	github.com/prometheus/client_model v0.6.3 // indirect
 	github.com/prometheus/common v0.73.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
+	github.com/runetes/go-system-toolkit v0.0.0-20261210164820-a78b85e0c9a1 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/spf13/afero v1.10.0 // indirect
 	github.com/spf13/cobra v1.10.2 // indirect

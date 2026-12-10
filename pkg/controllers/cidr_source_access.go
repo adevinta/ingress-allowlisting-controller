@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	log "github.com/adevinta/go-log-toolkit"
+	log "github.com/runetes/go-log-toolkit"
 )
 
 // Access control for EXTERNAL (HTTP-fetched) CIDR sources.
