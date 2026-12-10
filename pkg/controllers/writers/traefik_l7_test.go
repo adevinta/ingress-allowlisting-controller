@@ -14,8 +14,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 var traefikScheme = func() *runtime.Scheme {
@@ -76,8 +76,8 @@ func TestTraefikL7Writer_Apply_SameNamespace(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"10.0.0.0/8"}, mw.Spec.IPAllowList.SourceRange)
 	assert.Equal(t, "ingress-allowlisting-controller", mw.Labels["app.kubernetes.io/managed-by"])
-	assert.Equal(t, "mynamespace", mw.Labels["ipam.adevinta.com/owner-namespace"])
-	assert.Equal(t, "my-route", mw.Labels["ipam.adevinta.com/owner-name"])
+	assert.Equal(t, "mynamespace", mw.Labels["ipam.runetes.dev/owner-namespace"])
+	assert.Equal(t, "my-route", mw.Labels["ipam.runetes.dev/owner-name"])
 }
 
 // TestTraefikL7Writer_Apply_CrossNamespace verifies a Middleware is always placed in the route's
@@ -290,10 +290,10 @@ func TestTraefikL7Writer_ListManaged(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "managed", Namespace: "mynamespace",
 			Labels: map[string]string{
-				"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-				"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-				"ipam.adevinta.com/owner-namespace": "mynamespace",
-				"ipam.adevinta.com/owner-name":      "my-route",
+				"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+				"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+				"ipam.runetes.dev/owner-namespace": "mynamespace",
+				"ipam.runetes.dev/owner-name":      "my-route",
 			},
 		},
 	}
@@ -326,9 +326,9 @@ func TestTraefikL7Writer_IsOrphaned(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "my-route", Namespace: "mynamespace",
 			Labels: map[string]string{
-				"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-				"ipam.adevinta.com/owner-namespace": "mynamespace",
-				"ipam.adevinta.com/owner-name":      "my-route",
+				"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+				"ipam.runetes.dev/owner-namespace": "mynamespace",
+				"ipam.runetes.dev/owner-name":      "my-route",
 			},
 		},
 	}

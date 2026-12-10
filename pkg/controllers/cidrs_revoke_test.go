@@ -13,8 +13,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // reconcileInline reconciles a CIDRs object without a source, with the given inline spec.cidrs and

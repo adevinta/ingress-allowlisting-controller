@@ -8,8 +8,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -50,8 +50,8 @@ func TestReconcileService(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"1.1.1.1/32", "8.8.8.8/32"}},
 	}
 	service := loadBalancerService(map[string]string{
-		"ipam.adevinta.com/cluster-allowlist-group": "globalnet",
-		"ipam.adevinta.com/allowlist-group":         "localnet,dnssource",
+		"ipam.runetes.dev/cluster-allowlist-group": "globalnet",
+		"ipam.runetes.dev/allowlist-group":         "localnet,dnssource",
 	})
 
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, globalCidrs, service).Build()
@@ -79,7 +79,7 @@ func TestReconcileServiceWithClusterCIDR(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"15.13.12.0/24"}},
 	}
 	service := loadBalancerService(map[string]string{
-		"ipam.adevinta.com/cluster-allowlist-group": "globalnet,anotherglobalnet",
+		"ipam.runetes.dev/cluster-allowlist-group": "globalnet,anotherglobalnet",
 	})
 
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(globalNet, anotherGlobalNet, service).Build()
@@ -105,7 +105,7 @@ func TestReconcileServiceNonLoadBalancerSkipped(t *testing.T) {
 			Name:      "test-service",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			},
 		},
 		Spec: corev1.ServiceSpec{
@@ -139,7 +139,7 @@ func TestReconcileServicePartialNotFound(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8"}},
 	}
 	service := loadBalancerService(map[string]string{
-		"ipam.adevinta.com/allowlist-group": "localnet,notexisting",
+		"ipam.runetes.dev/allowlist-group": "localnet,notexisting",
 	})
 
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, service).Build()
@@ -164,7 +164,7 @@ func TestReconcileServiceWithInvalidCIDRIpsNoError(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"1.1.1.1/32", "8.8.8.8/32"}},
 	}
 	service := loadBalancerService(map[string]string{
-		"ipam.adevinta.com/allowlist-group": "localnet,dnssource",
+		"ipam.runetes.dev/allowlist-group": "localnet,dnssource",
 	})
 
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, service).Build()
@@ -186,7 +186,7 @@ func TestReconcileServiceWithInvalidCIDRIpsNoError(t *testing.T) {
 func TestReconcileServiceAllCIDRsNotFound(t *testing.T) {
 	t.Run("Namespace CIDR not found", func(t *testing.T) {
 		service := loadBalancerService(map[string]string{
-			"ipam.adevinta.com/allowlist-group": "notexisting,alsonotexisting",
+			"ipam.runetes.dev/allowlist-group": "notexisting,alsonotexisting",
 		})
 
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(service).Build()
@@ -201,7 +201,7 @@ func TestReconcileServiceAllCIDRsNotFound(t *testing.T) {
 
 	t.Run("Cluster CIDR not found", func(t *testing.T) {
 		service := loadBalancerService(map[string]string{
-			"ipam.adevinta.com/cluster-allowlist-group": "notexisting,alsonotexisting",
+			"ipam.runetes.dev/cluster-allowlist-group": "notexisting,alsonotexisting",
 		})
 
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(service).Build()
@@ -220,7 +220,7 @@ func TestReconcileServiceOverwriteExistingRanges(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"192.168.0.0/16", "172.16.0.0/12"}},
 	}
 	service := loadBalancerService(map[string]string{
-		"ipam.adevinta.com/allowlist-group": "localnet",
+		"ipam.runetes.dev/allowlist-group": "localnet",
 	})
 	service.Spec.LoadBalancerSourceRanges = []string{"1.1.1.1/32"}
 
@@ -243,7 +243,7 @@ func TestReconcileServiceApiError(t *testing.T) {
 	}
 
 	service := loadBalancerService(map[string]string{
-		"ipam.adevinta.com/allowlist-group": "notexisting",
+		"ipam.runetes.dev/allowlist-group": "notexisting",
 	})
 
 	reconciler := newServiceReconciler(t, k8sClient)
@@ -263,7 +263,7 @@ func TestReconcileServiceInvalidAnnotationFormat(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"1.1.1.1/32"}},
 	}
 	service := loadBalancerService(map[string]string{
-		"ipam.adevinta.com/allowlist-group": "localnet, dnssource", // Space after comma
+		"ipam.runetes.dev/allowlist-group": "localnet, dnssource", // Space after comma
 	})
 
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, service).Build()
@@ -285,7 +285,7 @@ func TestReconcileServiceSkipsUpdateWhenUnchanged(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"192.168.0.0/16"}},
 	}
 	service := loadBalancerService(map[string]string{
-		"ipam.adevinta.com/allowlist-group": "localnet",
+		"ipam.runetes.dev/allowlist-group": "localnet",
 	})
 	service.Spec.LoadBalancerSourceRanges = []string{"192.168.0.0/16"}
 
@@ -307,7 +307,7 @@ func TestServiceToServicesMapper(t *testing.T) {
 				Name:      "test",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/allowlist-group": "localnet,dnssource",
+					"ipam.runetes.dev/allowlist-group": "localnet,dnssource",
 				},
 			},
 		}
@@ -315,7 +315,7 @@ func TestServiceToServicesMapper(t *testing.T) {
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: v1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		}
-		requests := newServicesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newServicesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 1)
 		assert.Equal(t, requests[0].Name, "test")
 	})
@@ -326,7 +326,7 @@ func TestServiceToServicesMapper(t *testing.T) {
 				Name:      "test",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/allowlist-group": "dnssource",
+					"ipam.runetes.dev/allowlist-group": "dnssource",
 				},
 			},
 		}
@@ -334,7 +334,7 @@ func TestServiceToServicesMapper(t *testing.T) {
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: v1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		}
-		requests := newServicesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newServicesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 0)
 	})
 }
@@ -346,7 +346,7 @@ func TestClusterCidrToServicesMapper(t *testing.T) {
 				Name:      "test",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/cluster-allowlist-group": "localnet,dnssource",
+					"ipam.runetes.dev/cluster-allowlist-group": "localnet,dnssource",
 				},
 			},
 		}

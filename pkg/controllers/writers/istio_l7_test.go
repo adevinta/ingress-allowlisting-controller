@@ -15,8 +15,8 @@ import (
 
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 var istioL7Scheme = func() *runtime.Scheme {
@@ -130,7 +130,7 @@ func TestIsOrphaned_GranularityHost(t *testing.T) {
 	route := gatewayApiv1.HTTPRoute{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
-			Annotations: map[string]string{"ipam.adevinta.com/granularity": "host"},
+			Annotations: map[string]string{"ipam.runetes.dev/granularity": "host"},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -153,9 +153,9 @@ func TestIsOrphaned_GranularityHost(t *testing.T) {
 	liveAP.Name = "gw-my-route"
 	liveAP.Namespace = "ns"
 	liveAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns",
-		"ipam.adevinta.com/owner-name":      "my-route",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns",
+		"ipam.runetes.dev/owner-name":      "my-route",
 	}
 	assert.False(t, w.IsOrphaned(liveAP, []gatewayApiv1.HTTPRoute{route}),
 		"granularity=host AP at base name must NOT be orphaned")
@@ -165,9 +165,9 @@ func TestIsOrphaned_GranularityHost(t *testing.T) {
 	staleAP.Name = "gw-my-route-api-" // some hash-suffixed name
 	staleAP.Namespace = "ns"
 	staleAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns",
-		"ipam.adevinta.com/owner-name":      "my-route",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns",
+		"ipam.runetes.dev/owner-name":      "my-route",
 	}
 	assert.True(t, w.IsOrphaned(staleAP, []gatewayApiv1.HTTPRoute{route}),
 		"path-suffixed AP must be orphaned when route uses granularity=host")
@@ -182,14 +182,14 @@ func TestIsOrphaned_MergeKey(t *testing.T) {
 	ap.Name = "gw-my-route"
 	ap.Namespace = "ns"
 	ap.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns",
-		"ipam.adevinta.com/owner-name":      "my-route",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns",
+		"ipam.runetes.dev/owner-name":      "my-route",
 	}
 	route := func(mergeKey string) gatewayApiv1.HTTPRoute {
 		return gatewayApiv1.HTTPRoute{
 			ObjectMeta: metav1.ObjectMeta{Name: "my-route", Namespace: "ns",
-				Annotations: map[string]string{"ipam.adevinta.com/merge": mergeKey}},
+				Annotations: map[string]string{"ipam.runetes.dev/merge": mergeKey}},
 			Spec: gatewayApiv1.HTTPRouteSpec{
 				Hostnames:       []gatewayApiv1.Hostname{"example.com"},
 				CommonRouteSpec: gatewayApiv1.CommonRouteSpec{ParentRefs: []gatewayApiv1.ParentReference{{Name: "gw"}}},
@@ -235,9 +235,9 @@ func TestIsOrphaned_PathPrefixRoute(t *testing.T) {
 	liveAP.Name = liveAPName
 	liveAP.Namespace = "ns"
 	liveAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns",
-		"ipam.adevinta.com/owner-name":      "my-route",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns",
+		"ipam.runetes.dev/owner-name":      "my-route",
 	}
 	assert.False(t, w.IsOrphaned(liveAP, []gatewayApiv1.HTTPRoute{route}),
 		"PathPrefix AP at correct hash name must NOT be orphaned")
@@ -247,9 +247,9 @@ func TestIsOrphaned_PathPrefixRoute(t *testing.T) {
 	oldAP.Name = "gw-my-route-api" // single-path name, no hash
 	oldAP.Namespace = "ns"
 	oldAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns",
-		"ipam.adevinta.com/owner-name":      "my-route",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns",
+		"ipam.runetes.dev/owner-name":      "my-route",
 	}
 	assert.True(t, w.IsOrphaned(oldAP, []gatewayApiv1.HTTPRoute{route}),
 		"old single-path AP name must be orphaned after PathPrefix expansion fix")
@@ -340,9 +340,9 @@ func TestRoutePolicyPrefixOverlap(t *testing.T) {
 	staleAP.Name = "gw-api-v2"
 	staleAP.Namespace = "ns"
 	staleAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns",
-		"ipam.adevinta.com/owner-name":      "api",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns",
+		"ipam.runetes.dev/owner-name":      "api",
 	}
 	assert.True(t, w.IsOrphaned(staleAP, []gatewayApiv1.HTTPRoute{routeApi}),
 		"AP gw-api-v2 must be orphaned: route api exists but only produces gw-api, not gw-api-v2")
@@ -351,9 +351,9 @@ func TestRoutePolicyPrefixOverlap(t *testing.T) {
 	liveAP.Name = "gw-api"
 	liveAP.Namespace = "ns"
 	liveAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns",
-		"ipam.adevinta.com/owner-name":      "api",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns",
+		"ipam.runetes.dev/owner-name":      "api",
 	}
 	assert.False(t, w.IsOrphaned(liveAP, []gatewayApiv1.HTTPRoute{routeApi}),
 		"AP gw-api must NOT be orphaned: route api still produces it")
@@ -387,9 +387,9 @@ func TestIsOrphaned_CrossNamespace(t *testing.T) {
 	liveAP.Name = targets[0].name
 	liveAP.Namespace = targets[0].namespace
 	liveAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": LabelSafe("route-ns"),
-		"ipam.adevinta.com/owner-name":      LabelSafe("my-route"),
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": LabelSafe("route-ns"),
+		"ipam.runetes.dev/owner-name":      LabelSafe("my-route"),
 	}
 	assert.False(t, w.IsOrphaned(liveAP, []gatewayApiv1.HTTPRoute{route}),
 		"cross-namespace AP at correct name must NOT be orphaned")
@@ -399,9 +399,9 @@ func TestIsOrphaned_CrossNamespace(t *testing.T) {
 	staleAP.Name = "my-gw-route-ns-deleted-route"
 	staleAP.Namespace = "gw-ns"
 	staleAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": LabelSafe("route-ns"),
-		"ipam.adevinta.com/owner-name":      LabelSafe("deleted-route"),
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": LabelSafe("route-ns"),
+		"ipam.runetes.dev/owner-name":      LabelSafe("deleted-route"),
 	}
 	assert.True(t, w.IsOrphaned(staleAP, []gatewayApiv1.HTTPRoute{route}),
 		"AP for a deleted cross-namespace route must be orphaned")
@@ -411,9 +411,9 @@ func TestIsOrphaned_CrossNamespace(t *testing.T) {
 	wrongNameAP.Name = "old-gw-route-ns-my-route"
 	wrongNameAP.Namespace = "gw-ns"
 	wrongNameAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": LabelSafe("route-ns"),
-		"ipam.adevinta.com/owner-name":      LabelSafe("my-route"),
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": LabelSafe("route-ns"),
+		"ipam.runetes.dev/owner-name":      LabelSafe("my-route"),
 	}
 	assert.True(t, w.IsOrphaned(wrongNameAP, []gatewayApiv1.HTTPRoute{route}),
 		"AP with wrong name for existing cross-namespace route must be orphaned")
@@ -444,9 +444,9 @@ func TestIsOrphaned_LongRouteName(t *testing.T) {
 	liveAP.Name = targets[0].name
 	liveAP.Namespace = targets[0].namespace
 	liveAP.Labels = map[string]string{
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": LabelSafe("ns"),
-		"ipam.adevinta.com/owner-name":      LabelSafe(longName),
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": LabelSafe("ns"),
+		"ipam.runetes.dev/owner-name":      LabelSafe(longName),
 	}
 	assert.False(t, w.IsOrphaned(liveAP, []gatewayApiv1.HTTPRoute{route}),
 		"AP with LabelSafe'd long name must NOT be orphaned when route still exists")

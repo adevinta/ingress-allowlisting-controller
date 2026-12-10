@@ -87,10 +87,10 @@ func TestRenamedRulePolicyIsCleanedUp(t *testing.T) {
 	route.Spec.Rules = []gatewayApiv1.HTTPRouteRule{{Matches: []gatewayApiv1.HTTPRouteMatch{{Path: &gatewayApiv1.HTTPPathMatch{Type: &prefix, Value: &path}}}}}
 	// gw-shop-64eaeb4c: the name of PathPrefix /api (paths /api, /api/*) before the separator.
 	old := &istiosecurityv1.AuthorizationPolicy{ObjectMeta: v1.ObjectMeta{Name: "gw-shop-64eaeb4c", Namespace: "ns", Labels: map[string]string{
-		"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns",
-		"ipam.adevinta.com/owner-name":      "shop",
+		"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns",
+		"ipam.runetes.dev/owner-name":      "shop",
 	}}}
 	c := fake.NewClientBuilder().WithScheme(extendedScheme).
 		WithObjects(route, old, localnet("ns", "192.0.2.0/24"), newIstioGatewayClass("istio"), newTestGateway("gw", "ns", "istio")).Build()

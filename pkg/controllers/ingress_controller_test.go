@@ -8,8 +8,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	netv1 "k8s.io/api/networking/v1"
@@ -56,8 +56,8 @@ func TestReconcileIngress(t *testing.T) {
 	}
 	ingress := &netv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{
-			"ipam.adevinta.com/cluster-allowlist-group": "globalnet",
-			"ipam.adevinta.com/allowlist-group":         "localnet,dnssource",
+			"ipam.runetes.dev/cluster-allowlist-group": "globalnet",
+			"ipam.runetes.dev/allowlist-group":         "localnet,dnssource",
 		}},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, ingress, globalCidrs).Build()
@@ -69,8 +69,8 @@ func TestReconcileIngress(t *testing.T) {
 			// https://github.com/kubernetes-sigs/controller-runtime/blob/master/pkg/client/fake/client.go#L196
 			ResourceVersion: "999",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group":                  "localnet,dnssource",
-				"ipam.adevinta.com/cluster-allowlist-group":          "globalnet",
+				"ipam.runetes.dev/allowlist-group":                   "localnet,dnssource",
+				"ipam.runetes.dev/cluster-allowlist-group":           "globalnet",
 				"nginx.ingress.kubernetes.io/whitelist-source-range": "1.1.1.1/32,10.0.0.0/8,15.13.12.0/24,172.16.0.0/12,192.168.0.0/16,8.8.8.8/32",
 			},
 		},
@@ -95,7 +95,7 @@ func TestReconcileIngressWithClusterCIDR(t *testing.T) {
 	}
 	ingress := &netv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{
-			"ipam.adevinta.com/cluster-allowlist-group": "globalnet,anotherglobalnet",
+			"ipam.runetes.dev/cluster-allowlist-group": "globalnet,anotherglobalnet",
 		}},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress, globalNet, anotherGlobalNet).Build()
@@ -107,7 +107,7 @@ func TestReconcileIngressWithClusterCIDR(t *testing.T) {
 			// https://github.com/kubernetes-sigs/controller-runtime/blob/master/pkg/client/fake/client.go#L196
 			ResourceVersion: "999",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/cluster-allowlist-group":          "globalnet,anotherglobalnet",
+				"ipam.runetes.dev/cluster-allowlist-group":           "globalnet,anotherglobalnet",
 				"nginx.ingress.kubernetes.io/whitelist-source-range": "10.0.0.0/8,15.13.12.0/24,172.16.0.0/12,192.168.0.0/16",
 			},
 		},
@@ -142,7 +142,7 @@ func TestReconcileIngressPartialNotFound(t *testing.T) {
 	}
 
 	ingress := &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet,notexisting"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet,notexisting"}},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, ingress).Build()
 
@@ -154,7 +154,7 @@ func TestReconcileIngressPartialNotFound(t *testing.T) {
 			// https://github.com/kubernetes-sigs/controller-runtime/blob/master/pkg/client/fake/client.go#L196
 			ResourceVersion: "999",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group":                  "localnet,notexisting",
+				"ipam.runetes.dev/allowlist-group":                   "localnet,notexisting",
 				"nginx.ingress.kubernetes.io/whitelist-source-range": "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
 			},
 		},
@@ -176,7 +176,7 @@ func TestReconcileIngressWithInvalidCIDRIpsNoError(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"1.1.1.1/32", "8.8.8.8/32"}},
 	}
 	ingress := &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet,dnssource"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet,dnssource"}},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, ingress).Build()
 
@@ -187,7 +187,7 @@ func TestReconcileIngressWithInvalidCIDRIpsNoError(t *testing.T) {
 			Namespace:       "mynamespace",
 			ResourceVersion: "999",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group":                  "localnet,dnssource",
+				"ipam.runetes.dev/allowlist-group":                   "localnet,dnssource",
 				"nginx.ingress.kubernetes.io/whitelist-source-range": "1.1.1.1/32,10.0.0.0/8,172.16.0.0/12,8.8.8.8/32",
 			},
 		},
@@ -204,7 +204,7 @@ func TestReconcileIngressWithInvalidCIDRIpsNoError(t *testing.T) {
 func TestReconcileIngressCIDRsNotFound(t *testing.T) {
 	t.Run("Namespace CIDR not found", func(t *testing.T) {
 		ingress := &netv1.Ingress{
-			ObjectMeta: metav1.ObjectMeta{Name: "ingresstest", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "notexisting,alsonotexisting"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "ingresstest", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "notexisting,alsonotexisting"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress).Build()
 		reconciler := newIngressReconciler(t, k8sClient)
@@ -216,7 +216,7 @@ func TestReconcileIngressCIDRsNotFound(t *testing.T) {
 				// https://github.com/kubernetes-sigs/controller-runtime/blob/master/pkg/client/fake/client.go#L196
 				ResourceVersion: "999",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/allowlist-group":                  "notexisting,alsonotexisting",
+					"ipam.runetes.dev/allowlist-group":                   "notexisting,alsonotexisting",
 					"nginx.ingress.kubernetes.io/whitelist-source-range": "127.0.0.2/32",
 				},
 			},
@@ -234,7 +234,7 @@ func TestReconcileIngressCIDRsNotFound(t *testing.T) {
 
 	t.Run("Cluster CIDR not found", func(t *testing.T) {
 		ingress := &netv1.Ingress{
-			ObjectMeta: metav1.ObjectMeta{Name: "ingresstest", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "notexisting,alsonotexisting"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "ingresstest", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "notexisting,alsonotexisting"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress).Build()
 
@@ -247,7 +247,7 @@ func TestReconcileIngressCIDRsNotFound(t *testing.T) {
 				// https://github.com/kubernetes-sigs/controller-runtime/blob/master/pkg/client/fake/client.go#L196
 				ResourceVersion: "999",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/cluster-allowlist-group":          "notexisting,alsonotexisting",
+					"ipam.runetes.dev/cluster-allowlist-group":           "notexisting,alsonotexisting",
 					"nginx.ingress.kubernetes.io/whitelist-source-range": "127.0.0.2/32",
 				},
 			},
@@ -277,8 +277,8 @@ func TestReconcileIngressOverwriteAllowlist(t *testing.T) {
 
 	ingress := &netv1.Ingress{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group":                  "localnet",
-			"ipam.adevinta.com/cluster-allowlist-group":          "globalnet",
+			"ipam.runetes.dev/allowlist-group":                   "localnet",
+			"ipam.runetes.dev/cluster-allowlist-group":           "globalnet",
 			"nginx.ingress.kubernetes.io/whitelist-source-range": "1.1.1.1/32,8.8.8.8/32",
 		}},
 	}
@@ -292,8 +292,8 @@ func TestReconcileIngressOverwriteAllowlist(t *testing.T) {
 			// https://github.com/kubernetes-sigs/controller-runtime/blob/master/pkg/client/fake/client.go#L196
 			ResourceVersion: "999",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group":                  "localnet",
-				"ipam.adevinta.com/cluster-allowlist-group":          "globalnet",
+				"ipam.runetes.dev/allowlist-group":                   "localnet",
+				"ipam.runetes.dev/cluster-allowlist-group":           "globalnet",
 				"nginx.ingress.kubernetes.io/whitelist-source-range": "1.2.3.0/24,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
 			},
 		},
@@ -324,7 +324,7 @@ func TestReconcileIngressApiError(t *testing.T) {
 	}
 
 	ingress := &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "notexisting"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "notexisting"}},
 	}
 
 	reconciler := newIngressReconciler(t, k8sClient)
@@ -344,7 +344,7 @@ func TestReconcileIngressInvalidAnnotationFormat(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"1.1.1.1/32", "8.8.8.8/32"}},
 	}
 	ingress := &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet, dnssource"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet, dnssource"}},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, ingress).Build()
 
@@ -356,7 +356,7 @@ func TestReconcileIngressInvalidAnnotationFormat(t *testing.T) {
 			// https://github.com/kubernetes-sigs/controller-runtime/blob/master/pkg/client/fake/client.go#L196
 			ResourceVersion: "999",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group":                  "localnet, dnssource",
+				"ipam.runetes.dev/allowlist-group":                   "localnet, dnssource",
 				"nginx.ingress.kubernetes.io/whitelist-source-range": "1.1.1.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,8.8.8.8/32",
 			},
 		},
@@ -378,7 +378,7 @@ func TestReconcileIngressV1(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"1.1.1.1/32", "8.8.8.8/32"}},
 	}
 	ingress := &netv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet,dnssource"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet,dnssource"}},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, ingress).Build()
 
@@ -389,7 +389,7 @@ func TestReconcileIngressV1(t *testing.T) {
 			// https://github.com/kubernetes-sigs/controller-runtime/blob/master/pkg/client/fake/client.go#L196
 			ResourceVersion: "999",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group":                  "localnet,dnssource",
+				"ipam.runetes.dev/allowlist-group":                   "localnet,dnssource",
 				"nginx.ingress.kubernetes.io/whitelist-source-range": "1.1.1.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,8.8.8.8/32",
 			},
 		},
@@ -404,26 +404,26 @@ func TestReconcileIngressV1(t *testing.T) {
 func TestCidrToIngressMapper(t *testing.T) {
 	t.Run("CIDR is being used in the ingress, should return the ingress", func(t *testing.T) {
 		ingress := &netv1.Ingress{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet,dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet,dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress).Build()
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: metav1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		}
-		requests := newIngressesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newIngressesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 1)
 		assert.Equal(t, requests[0].Name, "test")
 	})
 
 	t.Run("CIDR is not being used in the ingress, should return an empty list", func(t *testing.T) {
 		ingress := &netv1.Ingress{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress).Build()
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: metav1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		}
-		requests := newIngressesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newIngressesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 0)
 	})
 	t.Run("One CIDR is being used in the ingress, should return just that one", func(t *testing.T) {
@@ -431,13 +431,13 @@ func TestCidrToIngressMapper(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace"},
 		}
 		ingress2 := &netv1.Ingress{
-			ObjectMeta: metav1.ObjectMeta{Name: "test2", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test2", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress1, ingress2).Build()
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: metav1.ObjectMeta{Name: "dnssource", Namespace: "mynamespace"},
 		}
-		requests := newIngressesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newIngressesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 1)
 		assert.Equal(t, requests[0].Name, "test2")
 	})
@@ -453,7 +453,7 @@ func TestReconcileIngressSkipsUpdateWhenUnchanged(t *testing.T) {
 			Name:      "test",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group":                  "localnet",
+				"ipam.runetes.dev/allowlist-group":                   "localnet",
 				"nginx.ingress.kubernetes.io/whitelist-source-range": "192.168.0.0/16",
 			},
 		},
@@ -472,7 +472,7 @@ func TestReconcileIngressSkipsUpdateWhenUnchanged(t *testing.T) {
 func TestClusterCidrToIngressMapper(t *testing.T) {
 	t.Run("ClusterCIDR is being used in the ingress, should return the ingress", func(t *testing.T) {
 		ingress := &netv1.Ingress{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "localnet,dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "localnet,dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress).Build()
 		cidr := ipamv1alpha1.ClusterCIDRs{
@@ -486,7 +486,7 @@ func TestClusterCidrToIngressMapper(t *testing.T) {
 
 	t.Run("ClusterCIDR is not being used in the ingress, should return an empty list", func(t *testing.T) {
 		ingress := &netv1.Ingress{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress).Build()
 		cidr := ipamv1alpha1.ClusterCIDRs{

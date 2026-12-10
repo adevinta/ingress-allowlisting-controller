@@ -14,10 +14,10 @@ import (
 	istioApiSecurityV1 "istio.io/api/security/v1"
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/internal"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/internal"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -120,8 +120,8 @@ func TestReconcileHTTPRoute(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/cluster-allowlist-group": "globalnet",
-			"ipam.adevinta.com/allowlist-group":         "localnet",
+			"ipam.runetes.dev/cluster-allowlist-group": "globalnet",
+			"ipam.runetes.dev/allowlist-group":         "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{
@@ -157,8 +157,8 @@ func TestReconcileHTTPRoute(t *testing.T) {
 	assert.Equal(t, "gateway.networking.k8s.io", generatedPolicy.Spec.TargetRefs[0].Group)
 
 	assert.Equal(t, "ingress-allowlisting-controller", generatedPolicy.Labels["app.kubernetes.io/managed-by"])
-	assert.Equal(t, "mynamespace", generatedPolicy.Labels["ipam.adevinta.com/owner-namespace"])
-	assert.Equal(t, "test", generatedPolicy.Labels["ipam.adevinta.com/owner-name"])
+	assert.Equal(t, "mynamespace", generatedPolicy.Labels["ipam.runetes.dev/owner-namespace"])
+	assert.Equal(t, "test", generatedPolicy.Labels["ipam.runetes.dev/owner-name"])
 
 	assert.Empty(t, recordedEvents(t, reconciler.CidrResolver))
 }
@@ -233,7 +233,7 @@ func TestReconcileHTTPRouteNoParentRef(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		// no ParentRefs
 	}
@@ -255,7 +255,7 @@ func TestReconcileHTTPRouteCrossNamespace(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{
@@ -296,7 +296,7 @@ func TestReconcileHTTPRouteWithClusterCIDR(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/cluster-allowlist-group": "globalnet,anotherglobalnet",
+			"ipam.runetes.dev/cluster-allowlist-group": "globalnet,anotherglobalnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{
@@ -332,7 +332,7 @@ func TestReconcileHTTPRoutePartialCIDRsNotFound(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet,notexisting",
+			"ipam.runetes.dev/allowlist-group": "localnet,notexisting",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{
@@ -361,7 +361,7 @@ func TestReconcileHTTPRoutePartialCIDRsNotFound(t *testing.T) {
 func TestReconcileHTTPRouteAllCIDRsNotFound(t *testing.T) {
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "notexisting,alsonotexisting",
+			"ipam.runetes.dev/allowlist-group": "notexisting,alsonotexisting",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -395,7 +395,7 @@ func TestReconcileHTTPRouteTargetRefs(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -445,7 +445,7 @@ func TestReconcileHTTPRouteWithAnnotationSpaces(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet, dnssource",
+			"ipam.runetes.dev/allowlist-group": "localnet, dnssource",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -480,10 +480,10 @@ func newHTTPRouteWithPaths(name, ns, gwName, granularity string, paths ...string
 		})
 	}
 	annotations := map[string]string{
-		"ipam.adevinta.com/allowlist-group": "localnet",
+		"ipam.runetes.dev/allowlist-group": "localnet",
 	}
 	if granularity != "" {
-		annotations["ipam.adevinta.com/granularity"] = granularity
+		annotations["ipam.runetes.dev/granularity"] = granularity
 	}
 	return &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Name: name, Namespace: ns, Annotations: annotations},
@@ -640,7 +640,7 @@ func TestReconcileHTTPRouteMultipleGateways(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -683,7 +683,7 @@ func TestReconcileHTTPRouteMultipleGatewaysCrossNamespace(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -732,7 +732,7 @@ func TestValidateMergeKey(t *testing.T) {
 	}
 	for _, key := range valid {
 		assert.NoError(t, writers.ValidateMergeKey(key), "expected %q to be valid", key)
-		assert.Empty(t, validation.IsDNS1123Subdomain(writers.MergedPolicyName("ipam.adevinta.com", "gw", key)), "%q gives a valid policy name", key)
+		assert.Empty(t, validation.IsDNS1123Subdomain(writers.MergedPolicyName("ipam.runetes.dev", "gw", key)), "%q gives a valid policy name", key)
 	}
 
 	invalid := []string{
@@ -770,8 +770,8 @@ func TestReconcileHTTPRouteMergeInvalidKey(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "allowlist",
-				"ipam.adevinta.com/merge":           "INVALID_KEY!", // uppercase + special chars
+				"ipam.runetes.dev/allowlist-group": "allowlist",
+				"ipam.runetes.dev/merge":           "INVALID_KEY!", // uppercase + special chars
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -824,8 +824,8 @@ func TestReconcileHTTPRouteMergeInvalidKeyTraefik(t *testing.T) {
 	}
 	route := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Name: "my-route", Namespace: "ns", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "allowlist",
-			"ipam.adevinta.com/merge":           "INVALID_KEY!",
+			"ipam.runetes.dev/allowlist-group": "allowlist",
+			"ipam.runetes.dev/merge":           "INVALID_KEY!",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{ParentRefs: []gatewayApiv1.ParentReference{parentRef("traefik-gw", "")}},
@@ -864,7 +864,7 @@ func sameNamespaceMergeSetup(t *testing.T, objs ...client.Object) (client.Client
 	}
 	route := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Name: "my-route", Namespace: "ns", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "allowlist",
+			"ipam.runetes.dev/allowlist-group": "allowlist",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{ParentRefs: []gatewayApiv1.ParentReference{parentRef("my-gw", "")}},
@@ -887,7 +887,7 @@ func setMergeKey(t *testing.T, k8sClient client.Client, reconciler *HTTPRouteAll
 	t.Helper()
 	route := &gatewayApiv1.HTTPRoute{}
 	require.NoError(t, k8sClient.Get(context.Background(), req.NamespacedName, route))
-	route.Annotations["ipam.adevinta.com/merge"] = key
+	route.Annotations["ipam.runetes.dev/merge"] = key
 	require.NoError(t, k8sClient.Update(context.Background(), route))
 	_, err := reconciler.Reconcile(context.Background(), req)
 	require.NoError(t, err)
@@ -940,8 +940,8 @@ func TestReconcileHTTPRouteMerge(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "chaos-monkey.public.ns-staging00.example.com", Namespace: "ns-staging00",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "writers",
-				"ipam.adevinta.com/merge":           "chaos-monkey",
+				"ipam.runetes.dev/allowlist-group": "writers",
+				"ipam.runetes.dev/merge":           "chaos-monkey",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -955,8 +955,8 @@ func TestReconcileHTTPRouteMerge(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "chaos-monkey.public.ns-staging01.example.com", Namespace: "ns-staging01",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "writers",
-				"ipam.adevinta.com/merge":           "chaos-monkey",
+				"ipam.runetes.dev/allowlist-group": "writers",
+				"ipam.runetes.dev/merge":           "chaos-monkey",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -999,8 +999,8 @@ func TestReconcileHTTPRouteMerge(t *testing.T) {
 	)
 	assert.Equal(t, "cross-namespace-public", policy.Spec.TargetRefs[0].Name)
 	assert.Equal(t, "ingress-allowlisting-controller", policy.Labels["app.kubernetes.io/managed-by"])
-	assert.Equal(t, "MERGED", policy.Labels["ipam.adevinta.com/owner-namespace"])
-	assert.Equal(t, "chaos-monkey", policy.Labels["ipam.adevinta.com/owner-name"])
+	assert.Equal(t, "MERGED", policy.Labels["ipam.runetes.dev/owner-namespace"])
+	assert.Equal(t, "chaos-monkey", policy.Labels["ipam.runetes.dev/owner-name"])
 }
 
 func TestReconcileHTTPRouteMergeStaleHostAfterKeyChange(t *testing.T) {
@@ -1022,8 +1022,8 @@ func TestReconcileHTTPRouteMergeStaleHostAfterKeyChange(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "chaos-monkey.public.ns-staging00.example.com", Namespace: "ns-staging00",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "writers",
-				"ipam.adevinta.com/merge":           "chaos-monkey",
+				"ipam.runetes.dev/allowlist-group": "writers",
+				"ipam.runetes.dev/merge":           "chaos-monkey",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1037,8 +1037,8 @@ func TestReconcileHTTPRouteMergeStaleHostAfterKeyChange(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "chaos-monkey.public.ns-staging01.example.com", Namespace: "ns-staging01",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "writers",
-				"ipam.adevinta.com/merge":           "chaos-monkey",
+				"ipam.runetes.dev/allowlist-group": "writers",
+				"ipam.runetes.dev/merge":           "chaos-monkey",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1083,7 +1083,7 @@ func TestReconcileHTTPRouteMergeStaleHostAfterKeyChange(t *testing.T) {
 	}, allPolicyHosts(policy))
 
 	// Step 2: route01 changes its merge key to "bar"
-	route01.Annotations["ipam.adevinta.com/merge"] = "bar"
+	route01.Annotations["ipam.runetes.dev/merge"] = "bar"
 	assert.NoError(t, k8sClient.Update(context.Background(), route01))
 
 	// route01 is reconciled (its annotation changed to merge=bar)
@@ -1124,8 +1124,8 @@ func TestReconcileHTTPRouteMergeLastSiblingLeaves(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "allowlist",
-				"ipam.adevinta.com/merge":           "my-group",
+				"ipam.runetes.dev/allowlist-group": "allowlist",
+				"ipam.runetes.dev/merge":           "my-group",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1148,7 +1148,7 @@ func TestReconcileHTTPRouteMergeLastSiblingLeaves(t *testing.T) {
 	require.NoError(t, k8sClient.Get(context.Background(), client.ObjectKey{Name: mergedName("my-gw", "my-group"), Namespace: "gw-ns"}, policy))
 
 	// Route leaves the merge group.
-	route.Annotations["ipam.adevinta.com/merge"] = ""
+	route.Annotations["ipam.runetes.dev/merge"] = ""
 	require.NoError(t, k8sClient.Update(context.Background(), route))
 
 	// Second reconcile — cache now shows no siblings → confirmed via APIReader → AP deleted.
@@ -1174,8 +1174,8 @@ func TestReconcileHTTPRouteMergeDeduplicatesIPs(t *testing.T) {
 			ObjectMeta: v1.ObjectMeta{
 				Name: "chaos-monkey.public." + ns + ".example.com", Namespace: ns,
 				Annotations: map[string]string{
-					"ipam.adevinta.com/allowlist-group": "writers",
-					"ipam.adevinta.com/merge":           "chaos-monkey",
+					"ipam.runetes.dev/allowlist-group": "writers",
+					"ipam.runetes.dev/merge":           "chaos-monkey",
 				},
 			},
 			Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1212,8 +1212,8 @@ func TestReconcileHTTPRouteMergeDifferentKeyNotMerged(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "chaos-monkey.public.ns-staging00.example.com", Namespace: "ns-staging00",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "writers",
-				"ipam.adevinta.com/merge":           "chaos-monkey",
+				"ipam.runetes.dev/allowlist-group": "writers",
+				"ipam.runetes.dev/merge":           "chaos-monkey",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1228,8 +1228,8 @@ func TestReconcileHTTPRouteMergeDifferentKeyNotMerged(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "other-service.public.ns-staging00.example.com", Namespace: "ns-staging00",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "writers",
-				"ipam.adevinta.com/merge":           "other-service",
+				"ipam.runetes.dev/allowlist-group": "writers",
+				"ipam.runetes.dev/merge":           "other-service",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1269,7 +1269,7 @@ func TestReconcileHTTPRouteMergeWithoutMergeAnnotationIsIndependent(t *testing.T
 		ObjectMeta: v1.ObjectMeta{
 			Name: "chaos-monkey.public.ns-staging00.example.com", Namespace: "ns-staging00",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "writers",
+				"ipam.runetes.dev/allowlist-group": "writers",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1315,8 +1315,8 @@ func TestReconcileHTTPRouteMergeSameNamespace(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "svc-a", Namespace: "my-ns",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "allowlist",
-				"ipam.adevinta.com/merge":           "myapp",
+				"ipam.runetes.dev/allowlist-group": "allowlist",
+				"ipam.runetes.dev/merge":           "myapp",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1330,8 +1330,8 @@ func TestReconcileHTTPRouteMergeSameNamespace(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "svc-b", Namespace: "my-ns",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "allowlist",
-				"ipam.adevinta.com/merge":           "myapp",
+				"ipam.runetes.dev/allowlist-group": "allowlist",
+				"ipam.runetes.dev/merge":           "myapp",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1383,8 +1383,8 @@ func TestMergeOnlyRouteDoesNotEagerlyResolveCIDRs(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-svc.example.com", Namespace: "ns",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/cluster-allowlist-group": "globalnet",
-				"ipam.adevinta.com/merge":                   "my-svc",
+				"ipam.runetes.dev/cluster-allowlist-group": "globalnet",
+				"ipam.runetes.dev/merge":                   "my-svc",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1430,7 +1430,7 @@ func TestReconcileHTTPRouteOwnerReference(t *testing.T) {
 	t.Run("same-namespace policy gets owner reference", func(t *testing.T) {
 		httproute := &gatewayApiv1.HTTPRoute{
 			ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			}},
 			Spec: gatewayApiv1.HTTPRouteSpec{
 				Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -1459,7 +1459,7 @@ func TestReconcileHTTPRouteOwnerReference(t *testing.T) {
 	t.Run("cross-namespace policy has no owner reference", func(t *testing.T) {
 		httproute := &gatewayApiv1.HTTPRoute{
 			ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			}},
 			Spec: gatewayApiv1.HTTPRouteSpec{
 				Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -1490,7 +1490,7 @@ func TestStartupOrphanCleanup(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -1504,10 +1504,10 @@ func TestStartupOrphanCleanup(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "deleted-route", Namespace: "mynamespace",
 			Labels: map[string]string{
-				"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-				"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-				"ipam.adevinta.com/owner-namespace": "mynamespace",
-				"ipam.adevinta.com/owner-name":      "deleted-route", // HTTPRoute no longer exists
+				"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+				"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+				"ipam.runetes.dev/owner-namespace": "mynamespace",
+				"ipam.runetes.dev/owner-name":      "deleted-route", // HTTPRoute no longer exists
 			},
 		},
 	}
@@ -1554,10 +1554,10 @@ func TestStartupCleanupAnnotationRemoved(t *testing.T) {
 			ObjectMeta: v1.ObjectMeta{
 				Name: "my-gw-my-route", Namespace: "ns",
 				Labels: map[string]string{
-					"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-					"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-					"ipam.adevinta.com/owner-namespace": "ns",
-					"ipam.adevinta.com/owner-name":      "my-route",
+					"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+					"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+					"ipam.runetes.dev/owner-namespace": "ns",
+					"ipam.runetes.dev/owner-name":      "my-route",
 				},
 			},
 		}
@@ -1588,10 +1588,10 @@ func TestStartupCleanupAnnotationRemoved(t *testing.T) {
 			ObjectMeta: v1.ObjectMeta{
 				Name: crossName("ns", "my-gw", "my-route"), Namespace: "gw-ns",
 				Labels: map[string]string{
-					"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-					"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-					"ipam.adevinta.com/owner-namespace": "ns",
-					"ipam.adevinta.com/owner-name":      "my-route",
+					"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+					"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+					"ipam.runetes.dev/owner-namespace": "ns",
+					"ipam.runetes.dev/owner-name":      "my-route",
 				},
 			},
 		}
@@ -1615,10 +1615,10 @@ func TestStartupCleanupAbortsOnEmptyHTTPRouteList(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "some-route", Namespace: "mynamespace",
 			Labels: map[string]string{
-				"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-				"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-				"ipam.adevinta.com/owner-namespace": "mynamespace",
-				"ipam.adevinta.com/owner-name":      "some-route",
+				"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+				"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+				"ipam.runetes.dev/owner-namespace": "mynamespace",
+				"ipam.runetes.dev/owner-name":      "some-route",
 			},
 		},
 	}
@@ -1634,7 +1634,7 @@ func TestStartupCleanupAbortsOnEmptyHTTPRouteList(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "mynamespace", Name: "trigger", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -1679,8 +1679,8 @@ func TestStartupCleanupRemovesOldAPWhenMergeAdded(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Namespace: "mynamespace", Name: "test",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
-				"ipam.adevinta.com/merge":           "myapp",
+				"ipam.runetes.dev/allowlist-group": "localnet",
+				"ipam.runetes.dev/merge":           "myapp",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1699,10 +1699,10 @@ func TestStartupCleanupRemovesOldAPWhenMergeAdded(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: crossName("mynamespace", "my-gateway", "test"), Namespace: "gw-ns",
 			Labels: map[string]string{
-				"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-				"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-				"ipam.adevinta.com/owner-namespace": "mynamespace",
-				"ipam.adevinta.com/owner-name":      "test",
+				"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+				"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+				"ipam.runetes.dev/owner-namespace": "mynamespace",
+				"ipam.runetes.dev/owner-name":      "test",
 			},
 		},
 	}
@@ -1743,8 +1743,8 @@ func TestStartupCleanupGranularityHost(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
-				"ipam.adevinta.com/granularity":     "host",
+				"ipam.runetes.dev/allowlist-group": "localnet",
+				"ipam.runetes.dev/granularity":     "host",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -1836,20 +1836,20 @@ func TestAuthorizationPolicyNameMaxLength(t *testing.T) {
 func TestCidrToHTTPRouteMapper(t *testing.T) {
 	t.Run("CIDR is being used in the httproute, should return the httproute", func(t *testing.T) {
 		httproute := &gatewayApiv1.HTTPRoute{
-			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet,dnssource"}},
+			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet,dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(httproute).Build()
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: v1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		}
-		requests := newHTTPRoutesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newHTTPRoutesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 1)
 		assert.Equal(t, "test", requests[0].Name)
 	})
 
 	t.Run("CIDR is not being used in the httproute, should return an empty list", func(t *testing.T) {
 		httproute := &gatewayApiv1.HTTPRoute{
-			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "dnssource"}},
+			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(httproute).Build()
 		cidr := ipamv1alpha1.CIDRs{
@@ -1865,7 +1865,7 @@ func TestCidrToHTTPRouteMapper(t *testing.T) {
 			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace"},
 		}
 		httproute2 := &gatewayApiv1.HTTPRoute{
-			ObjectMeta: v1.ObjectMeta{Name: "test2", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "dnssource"}},
+			ObjectMeta: v1.ObjectMeta{Name: "test2", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(httproute1, httproute2).Build()
 		cidr := ipamv1alpha1.CIDRs{
@@ -1879,7 +1879,7 @@ func TestCidrToHTTPRouteMapper(t *testing.T) {
 }
 
 func TestHasAllowlistAnnotation(t *testing.T) {
-	const prefix = "ipam.adevinta.com"
+	const prefix = "ipam.runetes.dev"
 
 	tests := []struct {
 		name        string
@@ -1922,7 +1922,7 @@ func TestHasAllowlistAnnotation(t *testing.T) {
 }
 
 func TestAnnotationPredicate(t *testing.T) {
-	const prefix = "ipam.adevinta.com"
+	const prefix = "ipam.runetes.dev"
 	withAnnotation := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Annotations: map[string]string{prefix + "/allowlist-group": "localnet"}},
 	}
@@ -1968,7 +1968,7 @@ func TestAnnotationPredicate(t *testing.T) {
 func TestClusterCidrToHTTPRouteMapper(t *testing.T) {
 	t.Run("ClusterCIDR is being used in the httproute, should return the httproute", func(t *testing.T) {
 		httproute := &gatewayApiv1.HTTPRoute{
-			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "localnet,dnssource"}},
+			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "localnet,dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(httproute).Build()
 		cidr := ipamv1alpha1.ClusterCIDRs{
@@ -1982,7 +1982,7 @@ func TestClusterCidrToHTTPRouteMapper(t *testing.T) {
 
 	t.Run("ClusterCIDR is not being used in the httproute, should return an empty list", func(t *testing.T) {
 		httproute := &gatewayApiv1.HTTPRoute{
-			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "dnssource"}},
+			ObjectMeta: v1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(httproute).Build()
 		cidr := ipamv1alpha1.ClusterCIDRs{
@@ -2161,7 +2161,7 @@ func TestGranularityChangedRuleToHostDeletesStaleAPs(t *testing.T) {
 	require.Len(t, apList.Items, 2, "two per-rule APs must exist")
 
 	// Switch granularity to "host".
-	httproute.Annotations["ipam.adevinta.com/granularity"] = "host"
+	httproute.Annotations["ipam.runetes.dev/granularity"] = "host"
 	require.NoError(t, k8sClient.Update(context.Background(), httproute))
 
 	// Second reconcile — one host-level AP created, two per-rule APs cleaned up.
@@ -2183,7 +2183,7 @@ func TestReconcileHTTPRouteMultipleGatewayClassesOneUnknown(t *testing.T) {
 	}
 	httproute := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Namespace: "ns", Name: "my-route", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			Hostnames: []gatewayApiv1.Hostname{"example.com"},
@@ -2233,7 +2233,7 @@ func TestReconcileHTTPRouteDualParentIstioAndTraefik(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "allowlist",
+				"ipam.runetes.dev/allowlist-group": "allowlist",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -2298,8 +2298,8 @@ func TestReconcileHTTPRouteMergeWithNonMergeWriter(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "allowlist",
-				"ipam.adevinta.com/merge":           "my-group",
+				"ipam.runetes.dev/allowlist-group": "allowlist",
+				"ipam.runetes.dev/merge":           "my-group",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -2367,8 +2367,8 @@ func TestMergedAPUpdatesWhenSiblingCIDRsChange(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "svc-a", Namespace: "ns-a",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "allowlist",
-				"ipam.adevinta.com/merge":           "shared-app",
+				"ipam.runetes.dev/allowlist-group": "allowlist",
+				"ipam.runetes.dev/merge":           "shared-app",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -2382,8 +2382,8 @@ func TestMergedAPUpdatesWhenSiblingCIDRsChange(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name: "svc-b", Namespace: "ns-b",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "allowlist",
-				"ipam.adevinta.com/merge":           "shared-app",
+				"ipam.runetes.dev/allowlist-group": "allowlist",
+				"ipam.runetes.dev/merge":           "shared-app",
 			},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
@@ -2441,7 +2441,7 @@ func TestPolicyDeletedWhenOneOfTwoParentRefsRemoved(t *testing.T) {
 	route := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
-			Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet"},
+			Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet"},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{
@@ -2503,7 +2503,7 @@ func TestIstioAPDeletedWhenParentRefRemoved(t *testing.T) {
 	route := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
-			Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet"},
+			Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet"},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{
@@ -2544,7 +2544,7 @@ func TestTraefikMiddlewareDeletedWhenParentRefRemoved(t *testing.T) {
 	route := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{
 			Name: "my-route", Namespace: "ns",
-			Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet"},
+			Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet"},
 		},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{
@@ -2602,7 +2602,7 @@ func TestOwnedTypesFollowTheWriters(t *testing.T) {
 	ap, mw := &istiosecurityv1.AuthorizationPolicy{}, &writers.TraefikMiddleware{}
 
 	assert.Empty(t, l4OwnedTypes(writers.L4WriterRegistry{}), "no Istio: nothing to watch")
-	assert.Equal(t, []client.Object{ap}, l4OwnedTypes(writers.L4WriterRegistry{writers.IstioControllerName: writers.NewIstioL4Writer(nil, "ingress-allowlisting-controller", "ipam.adevinta.com")}))
+	assert.Equal(t, []client.Object{ap}, l4OwnedTypes(writers.L4WriterRegistry{writers.IstioControllerName: writers.NewIstioL4Writer(nil, "ingress-allowlisting-controller", "ipam.runetes.dev")}))
 
 	assert.Empty(t, l7OwnedTypes(writers.L7WriterRegistry{}))
 	assert.Equal(t, []client.Object{mw}, l7OwnedTypes(writers.L7WriterRegistry{
@@ -2625,8 +2625,8 @@ func twoGatewaysSetup(t *testing.T, gwB *gatewayApiv1.Gateway, objs ...client.Ob
 	}
 	merged := &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Name: "merged-route", Namespace: "ns", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "allowlist",
-			"ipam.adevinta.com/merge":           "my-group",
+			"ipam.runetes.dev/allowlist-group": "allowlist",
+			"ipam.runetes.dev/merge":           "my-group",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{ParentRefs: []gatewayApiv1.ParentReference{{Name: "gw-a", Namespace: &gwNS}}},
@@ -2655,9 +2655,9 @@ func requireMergedPolicyOfGwA(t *testing.T, k8sClient client.Client) {
 // routeOnGwB is an allowlisted route ns/<name> on gw-b, with the given merge key ("" for none).
 func routeOnGwB(name, mergeKey string) *gatewayApiv1.HTTPRoute {
 	gwNS := gatewayApiv1.Namespace("gw-ns")
-	annotations := map[string]string{"ipam.adevinta.com/allowlist-group": "allowlist"}
+	annotations := map[string]string{"ipam.runetes.dev/allowlist-group": "allowlist"}
 	if mergeKey != "" {
-		annotations["ipam.adevinta.com/merge"] = mergeKey
+		annotations["ipam.runetes.dev/merge"] = mergeKey
 	}
 	return &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Name: name, Namespace: "ns", Annotations: annotations},

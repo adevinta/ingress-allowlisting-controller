@@ -14,8 +14,8 @@ import (
 	istioApiTypeV1beta1 "istio.io/api/type/v1beta1"
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/internal"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/internal"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // IstioL7Writer creates/deletes Istio AuthorizationPolicies for HTTPRoute-level (L7) allowlisting.

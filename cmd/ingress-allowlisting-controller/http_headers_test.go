@@ -21,7 +21,7 @@ func TestValidateHTTPHeaders(t *testing.T) {
 // always restricted by a label, by default one under the annotation prefix.
 func TestDefaultSecretLabelSelector(t *testing.T) {
 	assert.Equal(t, "example.com/cidr-header-source=true", defaultSecretLabelSelector(true, "", "example.com"), "follows --annotation-prefix")
-	assert.Equal(t, "ipam.adevinta.com/cidr-header-source=true", defaultSecretLabelSelector(true, "  ", "ipam.adevinta.com"), "blank is unset")
+	assert.Equal(t, "ipam.runetes.dev/cidr-header-source=true", defaultSecretLabelSelector(true, "  ", "ipam.runetes.dev"), "blank is unset")
 	assert.Equal(t, "team=platform", defaultSecretLabelSelector(true, "team=platform", "example.com"), "the flag wins")
 	assert.Equal(t, "", defaultSecretLabelSelector(false, "", "example.com"), "unused while headers are off")
 }

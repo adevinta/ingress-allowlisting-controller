@@ -14,9 +14,9 @@ import (
 
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers"
 	"github.com/google/uuid"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	netv1 "k8s.io/api/networking/v1"
@@ -463,7 +463,7 @@ func TestCIDRsControllerDoesNotWatchSecretsAndConfigMapsWhenDisabled(t *testing.
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{NamePrefix: t.Name(), AnnotationPrefix: "ipam.adevinta.com"}))
+	require.NoError(t, controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{NamePrefix: t.Name(), AnnotationPrefix: "ipam.runetes.dev"}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -509,7 +509,7 @@ func TestCIDRsControllerWatchesSecretsAndConfigMapsWhenEnabled(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	require.NoError(t, controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{HTTPHeadersEnabled: true, NamePrefix: t.Name(), AnnotationPrefix: "ipam.adevinta.com"}))
+	require.NoError(t, controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{HTTPHeadersEnabled: true, NamePrefix: t.Name(), AnnotationPrefix: "ipam.runetes.dev"}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

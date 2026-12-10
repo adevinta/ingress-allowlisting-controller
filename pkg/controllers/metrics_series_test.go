@@ -41,7 +41,7 @@ func TestReconcileDeletedObjectForgetsMetrics(t *testing.T) {
 	const ns = "metrics-deleted-object"
 	ctx := context.Background()
 	ingress := &netv1.Ingress{ObjectMeta: v1.ObjectMeta{Name: "web", Namespace: ns, Annotations: map[string]string{
-		"ipam.adevinta.com/allowlist-group": "missing",
+		"ipam.runetes.dev/allowlist-group": "missing",
 	}}}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress).Build()
 	reconciler := newIngressReconciler(t, k8sClient)

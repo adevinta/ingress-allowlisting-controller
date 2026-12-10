@@ -13,7 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 )
 
 // gatewayOwner is the ownerReference Istio puts on the Service it generates for a Gateway.
@@ -43,7 +43,7 @@ func TestReconcileServiceSkipsGatewayServices(t *testing.T) {
 				ObjectMeta: v1.ObjectMeta{Name: "akamai"},
 				Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"23.0.0.0/12"}},
 			}
-			service := loadBalancerService(map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "akamai"})
+			service := loadBalancerService(map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "akamai"})
 			service.OwnerReferences = tc.owners
 			service.Labels = tc.labels
 			k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(cidrs, service).Build()
@@ -67,11 +67,11 @@ func TestReconcileServiceSkipsGatewayServices(t *testing.T) {
 // it is removed from the Gateway).
 func TestLogAnnotationRemovalIgnoresGatewayServices(t *testing.T) {
 	logs := captureLogs(t)
-	annotated := loadBalancerService(map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "akamai"})
+	annotated := loadBalancerService(map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "akamai"})
 	annotated.Labels = map[string]string{gatewayNameLabel: "public-akamai"}
 	removed := annotated.DeepCopy()
 	removed.Annotations = nil
 
-	assert.True(t, logAnnotationRemoval("Service", "ipam.adevinta.com").Update(event.UpdateEvent{ObjectOld: annotated, ObjectNew: removed}))
+	assert.True(t, logAnnotationRemoval("Service", "ipam.runetes.dev").Update(event.UpdateEvent{ObjectOld: annotated, ObjectNew: removed}))
 	assert.NotContains(t, logs.String(), "allowlist annotation removed")
 }

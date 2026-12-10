@@ -22,7 +22,7 @@ import (
 // TestRequeueAfterRuleInCRDs verifies that both generated CRDs carry the CEL rule refusing a
 // requeueAfter below one minute, and evaluates it with cel-go, the library the API server uses.
 func TestRequeueAfterRuleInCRDs(t *testing.T) {
-	for _, file := range []string{"ipam.adevinta.com_cidrs.yaml", "ipam.adevinta.com_clustercidrs.yaml"} {
+	for _, file := range []string{"ipam.runetes.dev_cidrs.yaml", "ipam.runetes.dev_clustercidrs.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			b, err := os.ReadFile("../../../../config/crd/bases/" + file)
 			require.NoError(t, err)
@@ -61,7 +61,7 @@ func TestRequeueAfterRuleInCRDs(t *testing.T) {
 // controller would use its entries. Surrounding spaces are allowed, as the controller trims them;
 // IPv4-mapped IPv6 is refused.
 func TestSpecCIDRsRuleInCRDs(t *testing.T) {
-	for _, file := range []string{"ipam.adevinta.com_cidrs.yaml", "ipam.adevinta.com_clustercidrs.yaml"} {
+	for _, file := range []string{"ipam.runetes.dev_cidrs.yaml", "ipam.runetes.dev_clustercidrs.yaml"} {
 		t.Run(file, func(t *testing.T) {
 			ctx := context.Background()
 			b, err := os.ReadFile("../../../../config/crd/bases/" + file)
@@ -80,7 +80,7 @@ func TestSpecCIDRsRuleInCRDs(t *testing.T) {
 			require.NoError(t, err)
 			validator := schemacel.NewValidator(structural, true, celconfig.PerCallLimit)
 			errorsFor := func(cidrs ...any) field.ErrorList {
-				obj := map[string]any{"apiVersion": "ipam.adevinta.com/v1alpha1", "kind": crd.Spec.Names.Kind,
+				obj := map[string]any{"apiVersion": "ipam.runetes.dev/v1alpha1", "kind": crd.Spec.Names.Kind,
 					"metadata": map[string]any{"name": "x"}, "spec": map[string]any{"cidrs": cidrs}}
 				errs, _ := validator.Validate(ctx, field.NewPath("root"), structural, obj, nil, celconfig.RuntimeCELCostBudget)
 				return errs

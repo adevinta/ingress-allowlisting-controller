@@ -142,7 +142,7 @@ func TestMergedPolicyGetsOnlyAttachedHostnames(t *testing.T) {
 	ref := parentRef("shared", "infra")
 	member := func(ns string, extra ...gatewayApiv1.Hostname) *gatewayApiv1.HTTPRoute {
 		route := allowlistedRoute("app", ns, ref)
-		route.Annotations["ipam.adevinta.com/merge"] = "app"
+		route.Annotations["ipam.runetes.dev/merge"] = "app"
 		route.Spec.Hostnames = append(route.Spec.Hostnames, extra...)
 		return route
 	}

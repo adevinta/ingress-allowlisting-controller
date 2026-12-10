@@ -7,7 +7,7 @@ import (
 	"hash/fnv"
 	"strings"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/util"
 )
 
 // The names of the AuthorizationPolicies written for HTTPRoutes:

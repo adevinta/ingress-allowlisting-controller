@@ -24,10 +24,10 @@ import (
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	log "github.com/adevinta/go-log-toolkit"
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/internal"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/internal"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 type HTTPRouteAllowlistingReconciler struct {
@@ -43,8 +43,8 @@ type HTTPRouteAllowlistingReconciler struct {
 }
 
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
-// +kubebuilder:rbac:groups=ipam.adevinta.com,resources=cidrs,verbs=get;list;watch
-// +kubebuilder:rbac:groups=ipam.adevinta.com,resources=clustercidrs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=ipam.runetes.dev,resources=cidrs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=ipam.runetes.dev,resources=clustercidrs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gateways,verbs=get;list;watch
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=gatewayclasses,verbs=get;list;watch

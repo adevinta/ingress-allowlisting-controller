@@ -1,8 +1,8 @@
 package controllers
 
 import (
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // crossName is the name of the policy of route routeNS/route on Gateway gw of another namespace,

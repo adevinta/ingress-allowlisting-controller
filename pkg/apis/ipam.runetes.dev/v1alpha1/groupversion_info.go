@@ -1,6 +1,6 @@
 // Package v1alpha1 contains API Schema definitions for the deployment v1alpha1 API group
 // +kubebuilder:object:generate=true
-// +groupName=ipam.adevinta.com
+// +groupName=ipam.runetes.dev
 package v1alpha1
 
 import (
@@ -11,7 +11,7 @@ import (
 
 var (
 	// GroupVersion is group version used to register these objects
-	GroupVersion = schema.GroupVersion{Group: "ipam.adevinta.com", Version: "v1alpha1"}
+	GroupVersion = schema.GroupVersion{Group: "ipam.runetes.dev", Version: "v1alpha1"}
 
 	// SchemeBuilder is used to add go types to the GroupVersionKind scheme
 	SchemeBuilder = runtime.NewSchemeBuilder(addKnownTypes)

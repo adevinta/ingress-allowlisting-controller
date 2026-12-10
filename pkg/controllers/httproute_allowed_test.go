@@ -15,7 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 )
 
 var sharedAccess = &v1.LabelSelector{MatchLabels: map[string]string{"shared-gateway-access": "true"}}
@@ -29,7 +29,7 @@ func testNamespace(name string, labels map[string]string) *corev1.Namespace {
 func allowlistedRoute(name, ns string, refs ...gatewayApiv1.ParentReference) *gatewayApiv1.HTTPRoute {
 	return &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Name: name, Namespace: ns, Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.HTTPRouteSpec{
 			CommonRouteSpec: gatewayApiv1.CommonRouteSpec{ParentRefs: refs},
@@ -203,7 +203,7 @@ func TestReconcileHTTPRouteSelector(t *testing.T) {
 
 	aps := listAPs(t, k8sClient, "infra")
 	require.Len(t, aps, 1)
-	assert.Equal(t, "team-a", aps[0].Labels["ipam.adevinta.com/owner-namespace"])
+	assert.Equal(t, "team-a", aps[0].Labels["ipam.runetes.dev/owner-namespace"])
 }
 
 // TestReconcileHTTPRouteRefusedOnOneOfTwoGateways verifies that a route accepted by one Gateway
@@ -242,7 +242,7 @@ func TestReconcileHTTPRouteMergeLeavesOutRefusedSiblings(t *testing.T) {
 	ctx := context.Background()
 	merged := func(ns string) *gatewayApiv1.HTTPRoute {
 		route := allowlistedRoute("app", ns, parentRef("shared", "infra"))
-		route.Annotations["ipam.adevinta.com/merge"] = "app"
+		route.Annotations["ipam.runetes.dev/merge"] = "app"
 		return route
 	}
 	allowed, refused := merged("team-a"), merged("team-b")

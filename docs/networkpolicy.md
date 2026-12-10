@@ -9,8 +9,8 @@ of the `ingress` and/or `egress` rule. Enable with `--networkpolicy-support-enab
 
 | Annotation | Scope | Description |
 |---|---|---|
-| `ipam.adevinta.com/allowlist-group` | namespace | Reference a `CIDRs` object in the same namespace |
-| `ipam.adevinta.com/cluster-allowlist-group` | cluster | Reference a `ClusterCIDRs` object |
+| `ipam.runetes.dev/allowlist-group` | namespace | Reference a `CIDRs` object in the same namespace |
+| `ipam.runetes.dev/cluster-allowlist-group` | cluster | Reference a `ClusterCIDRs` object |
 
 ## What you define vs what the controller manages
 
@@ -40,7 +40,7 @@ metadata:
   name: allow-office-ingress
   namespace: my-app
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
 spec:
   podSelector: {}   # applies to all pods in the namespace
   policyTypes:
@@ -56,7 +56,7 @@ metadata:
   name: allow-https-egress
   namespace: my-app
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: external-apis
+    ipam.runetes.dev/cluster-allowlist-group: external-apis
 spec:
   podSelector: {}
   policyTypes:
@@ -122,7 +122,7 @@ metadata:
   name: app-office
   namespace: my-app
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
 spec:
   podSelector:
     matchLabels:

@@ -20,13 +20,13 @@ Istio and Traefik support is **auto-detected** at startup — no flags needed. T
 Requires **Kubernetes 1.32** or later: the chart refuses older versions (`kubeVersion`).
 
 ```bash
-git clone --branch v0.1.6 https://github.com/adevinta/ingress-allowlisting-controller.git
+git clone --branch v0.1.6 https://github.com/runetes/ingress-allowlisting-controller.git
 cd ingress-allowlisting-controller/helm-chart/ingress-allowlisting-controller
 helm install ingress-allowlisting-controller ./ --namespace ingress-allowlisting --create-namespace \
-  --set image.fullyQualifiedURL=ghcr.io/adevinta/ingress-allowlisting-controller:0.1.6
+  --set image.fullyQualifiedURL=ghcr.io/runetes/ingress-allowlisting-controller:0.1.6
 ```
 
-Use the latest [release](https://github.com/adevinta/ingress-allowlisting-controller/releases)
+Use the latest [release](https://github.com/runetes/ingress-allowlisting-controller/releases)
 instead of `v0.1.6`; see [Releases and versions](docs/releases.md), also for Argo CD.
 
 Verify:
@@ -75,7 +75,7 @@ helm upgrade --install ingress-allowlisting-controller ./ --namespace ingress-al
 Define your IP ranges as a `ClusterCIDRs` object:
 
 ```yaml
-apiVersion: ipam.adevinta.com/v1alpha1
+apiVersion: ipam.runetes.dev/v1alpha1
 kind: ClusterCIDRs
 metadata:
   name: office-ips
@@ -90,7 +90,7 @@ Then reference it from any supported resource:
 ```yaml
 metadata:
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
 ```
 
 The annotation value can be a comma-separated list: `office-ips,partner-ips,cloudfront`.

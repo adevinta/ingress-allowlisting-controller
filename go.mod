@@ -1,4 +1,4 @@
-module github.com/adevinta/ingress-allowlisting-controller
+module github.com/runetes/ingress-allowlisting-controller
 
 go 1.27.0
 

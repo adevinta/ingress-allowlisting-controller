@@ -16,10 +16,10 @@ func TestLogAnnotationRemoval(t *testing.T) {
 	ingress := func(annotations map[string]string) *netv1.Ingress {
 		return &netv1.Ingress{ObjectMeta: v1.ObjectMeta{Name: "web", Namespace: "team-a", Annotations: annotations}}
 	}
-	annotated := map[string]string{"ipam.adevinta.com/allowlist-group": "office"}
-	clusterAnnotated := map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "office"}
+	annotated := map[string]string{"ipam.runetes.dev/allowlist-group": "office"}
+	clusterAnnotated := map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "office"}
 	other := map[string]string{"team": "a"}
-	p := logAnnotationRemoval("Ingress", "ipam.adevinta.com")
+	p := logAnnotationRemoval("Ingress", "ipam.runetes.dev")
 
 	cases := []struct {
 		name     string

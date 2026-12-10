@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	v1 "k8s.io/api/core/v1"
@@ -335,7 +335,7 @@ func TestConfiguredMinMaskIsHonouredOnFetch(t *testing.T) {
 
 func TestSetupRejectsInvalidCIDRSourceOptions(t *testing.T) {
 	// SetupControllersWithManager must refuse options that would silently weaken a protection.
-	err := SetupControllersWithManager(nil, SetupOptions{AnnotationPrefix: "ipam.adevinta.com", CIDRSource: CIDRSourceOptions{MinMaskIPv4: 99}})
+	err := SetupControllersWithManager(nil, SetupOptions{AnnotationPrefix: "ipam.runetes.dev", CIDRSource: CIDRSourceOptions{MinMaskIPv4: 99}})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "min-mask-ipv4")
 }

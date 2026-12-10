@@ -39,8 +39,8 @@ kubectl patch svc <name> -n <ns> --type=merge -p '{"spec":{"loadBalancerSourceRa
 
 | Annotation | Scope | Description |
 |---|---|---|
-| `ipam.adevinta.com/allowlist-group` | namespace | Reference a `CIDRs` object in the same namespace |
-| `ipam.adevinta.com/cluster-allowlist-group` | cluster | Reference a `ClusterCIDRs` object |
+| `ipam.runetes.dev/allowlist-group` | namespace | Reference a `CIDRs` object in the same namespace |
+| `ipam.runetes.dev/cluster-allowlist-group` | cluster | Reference a `ClusterCIDRs` object |
 
 ## What you define vs what the controller manages
 
@@ -63,7 +63,7 @@ metadata:
   name: my-app
   namespace: my-app
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
 spec:
   type: LoadBalancer
   selector:

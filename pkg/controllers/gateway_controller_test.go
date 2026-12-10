@@ -9,9 +9,9 @@ import (
 	istioApiTypeV1beta1 "istio.io/api/type/v1beta1"
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,7 +46,7 @@ func newGatewayReconciler(t *testing.T, k8sClient client.Client, scheme *runtime
 	t.Helper()
 	resolver := newTestCidrResolver(k8sClient)
 	l4Writers := writers.L4WriterRegistry{
-		writers.IstioControllerName: writers.NewIstioL4Writer(k8sClient, "ingress-allowlisting-controller", "ipam.adevinta.com"),
+		writers.IstioControllerName: writers.NewIstioL4Writer(k8sClient, "ingress-allowlisting-controller", "ipam.runetes.dev"),
 	}
 	return &GatewayAllowlistingReconciler{Client: k8sClient, CidrResolver: resolver, Scheme: scheme, L4Writers: l4Writers}
 }
@@ -81,8 +81,8 @@ func TestReconcileGateway(t *testing.T) {
 	gwClass := newGatewayClass("istio")
 	gateway := &gatewayApiv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/cluster-allowlist-group": "globalnet",
-			"ipam.adevinta.com/allowlist-group":         "localnet,dnssource",
+			"ipam.runetes.dev/cluster-allowlist-group": "globalnet",
+			"ipam.runetes.dev/allowlist-group":         "localnet,dnssource",
 		}},
 		Spec: gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}
@@ -139,7 +139,7 @@ func TestReconcileGatewayWithClusterCIDR(t *testing.T) {
 	gwClass := newGatewayClass("istio")
 	gateway := &gatewayApiv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/cluster-allowlist-group": "globalnet,anotherglobalnet",
+			"ipam.runetes.dev/cluster-allowlist-group": "globalnet,anotherglobalnet",
 		}},
 		Spec: gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}
@@ -211,7 +211,7 @@ func TestReconcileGatewayPartialNotFound(t *testing.T) {
 
 	gwClass := newGatewayClass("istio")
 	gateway := &gatewayApiv1.Gateway{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet,notexisting"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet,notexisting"}},
 		Spec:       gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, gateway, gwClass).Build()
@@ -266,7 +266,7 @@ func TestReconcileGatewayWithInvalidCIDRIpsNoError(t *testing.T) {
 	}
 	gwClass := newGatewayClass("istio")
 	gateway := &gatewayApiv1.Gateway{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet,dnssource"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet,dnssource"}},
 		Spec:       gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, gateway, gwClass).Build()
@@ -316,7 +316,7 @@ func TestReconcileGatewayCIDRsNotFound(t *testing.T) {
 	t.Run("Namespace CIDR not found", func(t *testing.T) {
 		gwClass := newGatewayClass("istio")
 		gateway := &gatewayApiv1.Gateway{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "notexisting,alsonotexisting"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "notexisting,alsonotexisting"}},
 			Spec:       gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(gateway, gwClass).Build()
@@ -366,7 +366,7 @@ func TestReconcileGatewayCIDRsNotFound(t *testing.T) {
 	t.Run("Cluster CIDR not found", func(t *testing.T) {
 		gwClass := newGatewayClass("istio")
 		gateway := &gatewayApiv1.Gateway{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "notexisting,alsonotexisting"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "notexisting,alsonotexisting"}},
 			Spec:       gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(gateway, gwClass).Build()
@@ -437,7 +437,7 @@ func TestReconcileGatewayInvalidAnnotationFormat(t *testing.T) {
 	}
 	gwClass := newGatewayClass("istio")
 	gateway := &gatewayApiv1.Gateway{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet, dnssource"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet, dnssource"}},
 		Spec:       gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, dnssourceCidrs, gateway, gwClass).Build()
@@ -484,20 +484,20 @@ func TestReconcileGatewayInvalidAnnotationFormat(t *testing.T) {
 func TestCidrToGatewayMapper(t *testing.T) {
 	t.Run("CIDR is being used in the ingress, should return the ingress", func(t *testing.T) {
 		gateway := &gatewayApiv1.Gateway{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet,dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet,dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(gateway).Build()
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: metav1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		}
-		requests := newGatewaysFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newGatewaysFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 1)
 		assert.Equal(t, requests[0].Name, "test")
 	})
 
 	t.Run("CIDR is not being used in the ingress, should return an empty list", func(t *testing.T) {
 		gateway := &gatewayApiv1.Gateway{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(gateway).Build()
 		cidr := ipamv1alpha1.CIDRs{
@@ -512,7 +512,7 @@ func TestCidrToGatewayMapper(t *testing.T) {
 			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace"},
 		}
 		gateway2 := &gatewayApiv1.Gateway{
-			ObjectMeta: metav1.ObjectMeta{Name: "test2", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test2", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(gateway1, gateway2).Build()
 		cidr := ipamv1alpha1.CIDRs{
@@ -528,7 +528,7 @@ func TestCidrToGatewayMapper(t *testing.T) {
 func TestClusterCidrToGatewayMapper(t *testing.T) {
 	t.Run("ClusterCIDR is being used in the ingress, should return the ingress", func(t *testing.T) {
 		gateway := &gatewayApiv1.Gateway{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "localnet,dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "localnet,dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(gateway).Build()
 		cidr := ipamv1alpha1.ClusterCIDRs{
@@ -542,7 +542,7 @@ func TestClusterCidrToGatewayMapper(t *testing.T) {
 
 	t.Run("ClusterCIDR is not being used in the ingress, should return an empty list", func(t *testing.T) {
 		gateway := &gatewayApiv1.Gateway{
-			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "dnssource"}},
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "dnssource"}},
 		}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(gateway).Build()
 		cidr := ipamv1alpha1.ClusterCIDRs{
@@ -564,7 +564,7 @@ func TestGatewayAnnotationRemovalDeletesAP(t *testing.T) {
 	gwClass := newGatewayClass("istio")
 	gateway := &gatewayApiv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "my-gw", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}
@@ -603,7 +603,7 @@ func TestReconcileGatewayDuplicateCIDRsAcrossGroups(t *testing.T) {
 	gwClass := newGatewayClass("istio")
 	gateway := &gatewayApiv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/cluster-allowlist-group": "static-akamai,dynamic-akamai",
+			"ipam.runetes.dev/cluster-allowlist-group": "static-akamai,dynamic-akamai",
 		}},
 		Spec: gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}
@@ -632,7 +632,7 @@ func TestReconcileGatewayClassDeletedCleansUpAP(t *testing.T) {
 	gwClass := newGatewayClass("istio")
 	gateway := &gatewayApiv1.Gateway{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "mynamespace", Name: "test", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "localnet",
+			"ipam.runetes.dev/allowlist-group": "localnet",
 		}},
 		Spec: gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}

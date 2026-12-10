@@ -18,8 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // failingListClient returns a fake client whose List always fails, like a cache that isn't synced.
@@ -49,7 +49,7 @@ func TestWatchMappersLogDroppedChanges(t *testing.T) {
 
 	t.Run("CIDRs to referencing objects", func(t *testing.T) {
 		logs := captureLogs(t)
-		mapper := newObjectsFromCIDRFuncMap(failingListClient(), func() client.ObjectList { return &netv1.IngressList{} }, "ipam.adevinta.com/allowlist-group")
+		mapper := newObjectsFromCIDRFuncMap(failingListClient(), func() client.ObjectList { return &netv1.IngressList{} }, "ipam.runetes.dev/allowlist-group")
 
 		assert.Empty(t, mapper(context.Background(), cidrs))
 		assert.Contains(t, logs.String(), "dropped change of *v1alpha1.CIDRs team-a/localnet: listing *v1.IngressList")
@@ -73,7 +73,7 @@ func TestWatchMappersLogDroppedChanges(t *testing.T) {
 		r := &HTTPRouteAllowlistingReconciler{Client: failingListClient(), CidrResolver: resolvers.CidrResolver{AnnotationPrefix: resolvers.DefaultPrefix}}
 		route := func(mergeKey string) *gatewayApiv1.HTTPRoute {
 			return &gatewayApiv1.HTTPRoute{ObjectMeta: v1.ObjectMeta{Name: "my-route", Namespace: "team-a",
-				Annotations: map[string]string{"ipam.adevinta.com/merge": mergeKey}}}
+				Annotations: map[string]string{"ipam.runetes.dev/merge": mergeKey}}}
 		}
 		q := workqueue.NewTypedRateLimitingQueue(workqueue.DefaultTypedControllerRateLimiter[reconcile.Request]())
 		defer q.ShutDown()

@@ -16,8 +16,8 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 var allFeatures = rbacFeatures{ingress: true, gateway: true, networkPolicy: true, service: true, httpRoute: true, httpHeaders: true, leaderElection: true}
@@ -25,7 +25,7 @@ var allFeatures = rbacFeatures{ingress: true, gateway: true, networkPolicy: true
 // allWriters is every writer, as registered when both Istio and Traefik are installed.
 func allWriters() (writers.L4WriterRegistry, writers.L7WriterRegistry) {
 	resolver := resolvers.CidrResolver{AnnotationPrefix: resolvers.DefaultPrefix}
-	return writers.L4WriterRegistry{writers.IstioControllerName: writers.NewIstioL4Writer(nil, "ingress-allowlisting-controller", "ipam.adevinta.com")},
+	return writers.L4WriterRegistry{writers.IstioControllerName: writers.NewIstioL4Writer(nil, "ingress-allowlisting-controller", "ipam.runetes.dev")},
 		writers.L7WriterRegistry{
 			writers.IstioControllerName:   writers.NewIstioL7Writer(nil, "test", resolver),
 			writers.TraefikControllerName: writers.NewTraefikL7Writer(nil, "test", resolver),
@@ -163,7 +163,7 @@ func TestChartAggregatesOnlyCIDRsIntoDefaultRoles(t *testing.T) {
 		"rbac.authorization.k8s.io/aggregate-to-edit":  "true",
 	}, editor.Labels)
 	assert.Equal(t, []rbacv1.PolicyRule{{
-		APIGroups: []string{"ipam.adevinta.com"},
+		APIGroups: []string{"ipam.runetes.dev"},
 		Resources: []string{"cidrs"},
 		Verbs:     []string{"get", "list", "watch", "create", "update", "patch", "delete"},
 	}}, editor.Rules)
@@ -171,7 +171,7 @@ func TestChartAggregatesOnlyCIDRsIntoDefaultRoles(t *testing.T) {
 	viewer := users["test-cidrs-viewer"]
 	assert.Equal(t, map[string]string{"rbac.authorization.k8s.io/aggregate-to-view": "true"}, viewer.Labels)
 	assert.Equal(t, []rbacv1.PolicyRule{{
-		APIGroups: []string{"ipam.adevinta.com"},
+		APIGroups: []string{"ipam.runetes.dev"},
 		Resources: []string{"cidrs", "cidrs/status"},
 		Verbs:     []string{"get", "list", "watch"},
 	}}, viewer.Rules)
@@ -180,7 +180,7 @@ func TestChartAggregatesOnlyCIDRsIntoDefaultRoles(t *testing.T) {
 	clusterViewer := users["test-clustercidrs-viewer"]
 	assert.False(t, isAggregated(clusterViewer), "not aggregated, bound explicitly")
 	assert.Equal(t, []rbacv1.PolicyRule{{
-		APIGroups: []string{"ipam.adevinta.com"},
+		APIGroups: []string{"ipam.runetes.dev"},
 		Resources: []string{"clustercidrs", "clustercidrs/status"},
 		Verbs:     []string{"get", "list", "watch"},
 	}}, clusterViewer.Rules)
@@ -198,9 +198,9 @@ func TestRequiredPermissionsFollowFeatures(t *testing.T) {
 	all := requiredPermissions(allFeatures, l4, l7)
 	for _, verb := range []string{"get", "list", "watch"} {
 		assert.Contains(t, all, writers.Permission{Group: "networking.k8s.io", Resource: "ingresses", Verb: verb})
-		assert.Contains(t, all, writers.Permission{Group: "ipam.adevinta.com", Resource: "cidrs", Verb: verb})
+		assert.Contains(t, all, writers.Permission{Group: "ipam.runetes.dev", Resource: "cidrs", Verb: verb})
 	}
-	assert.Contains(t, all, writers.Permission{Group: "ipam.adevinta.com", Resource: "cidrs", Subresource: "status", Verb: "update"})
+	assert.Contains(t, all, writers.Permission{Group: "ipam.runetes.dev", Resource: "cidrs", Subresource: "status", Verb: "update"})
 	assert.Contains(t, all, writers.Permission{Group: "gateway.networking.k8s.io", Resource: "httproutes", Verb: "patch"}, "the Traefik writer patches routes")
 }
 

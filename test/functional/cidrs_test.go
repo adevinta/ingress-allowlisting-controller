@@ -17,12 +17,12 @@ import (
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/util"
 )
 
 const (
-	defaultAnnotationPrefix = "ipam.adevinta.com"
+	defaultAnnotationPrefix = "ipam.runetes.dev"
 	// namespaceLabel marks every namespace the suite creates, so leftovers of interrupted runs can
 	// be found and deleted (make functional-clean).
 	namespaceLabel = "iac-functional"

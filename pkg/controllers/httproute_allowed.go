@@ -13,7 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/internal"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/internal"
 )
 
 // namespaceLabelsTTL is how long the labels of a namespace are reused for allowedRoutes

@@ -12,7 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 const TraefikControllerName = "traefik.io/gateway-controller"

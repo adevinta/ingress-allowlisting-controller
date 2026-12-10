@@ -29,8 +29,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	log "github.com/adevinta/go-log-toolkit"
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // normalizeCIDR returns s as a CIDR: a CIDR as written (10.0.0.5/8 stays 10.0.0.5/8), a bare IP as
@@ -114,10 +114,10 @@ type CIDRReconciler struct {
 }
 
 // +kubebuilder:rbac:groups="",resources=secrets;configmaps,verbs=get;list;watch
-// +kubebuilder:rbac:groups=ipam.adevinta.com,resources=cidrs;clustercidrs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=ipam.runetes.dev,resources=cidrs;clustercidrs,verbs=get;list;watch
 
 // The controller writes only the status of CIDRs and ClusterCIDRs.
-// +kubebuilder:rbac:groups=ipam.adevinta.com,resources=cidrs/status;clustercidrs/status,verbs=update
+// +kubebuilder:rbac:groups=ipam.runetes.dev,resources=cidrs/status;clustercidrs/status,verbs=update
 
 func (r *CIDRReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	cidrs := r.CIDRs.DeepCopyCIDRs()

@@ -1,7 +1,7 @@
 # Releases and versions
 
 Releases are git tags `vX.Y.Z` with a GitHub release. The `v` is what Go modules expect
-(`go get github.com/adevinta/ingress-allowlisting-controller@v0.1.6`).
+(`go get github.com/runetes/ingress-allowlisting-controller@v0.1.6`).
 
 ## How a release is made
 
@@ -50,7 +50,7 @@ a Gateway policy without labels is named after its Gateway and has it as owner.
 
 ## Images
 
-`ghcr.io/adevinta/ingress-allowlisting-controller` has, for every built commit, `:<commit sha>`;
+`ghcr.io/runetes/ingress-allowlisting-controller` has, for every built commit, `:<commit sha>`;
 a released commit also has `:X.Y.Z` (no `v`). `:latest` is the last `main` build.
 
 The image contains the controller binary built with the Go of the Dockerfile's `golang` tag, on
@@ -86,13 +86,13 @@ means breaking changes: read its release notes, then move `targetRevision` to it
 ```yaml
 spec:
   source:
-    repoURL: https://github.com/adevinta/ingress-allowlisting-controller.git
+    repoURL: https://github.com/runetes/ingress-allowlisting-controller.git
     path: helm-chart/ingress-allowlisting-controller
     targetRevision: v0.1.*
     helm:
       parameters:
         - name: image.fullyQualifiedURL
-          value: ghcr.io/adevinta/ingress-allowlisting-controller:$ARGOCD_APP_REVISION
+          value: ghcr.io/runetes/ingress-allowlisting-controller:$ARGOCD_APP_REVISION
 ```
 
 Argo CD picks the newest matching tag and renders the chart from its commit;

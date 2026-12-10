@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	log "github.com/adevinta/go-log-toolkit"
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/util"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -20,7 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/apiutil"
 )
 
-var DefaultPrefix = "ipam.adevinta.com"
+var DefaultPrefix = "ipam.runetes.dev"
 
 // ErrAnnotationNotFound is returned (wrapped, with the annotation names) for an object that has
 // neither allowlist annotation. Check it with errors.Is: a sentinel works for every resolver copy

@@ -1,8 +1,8 @@
 package controllers
 
 import (
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
 	"github.com/google/uuid"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 	v1 "k8s.io/api/core/v1"
 )
 

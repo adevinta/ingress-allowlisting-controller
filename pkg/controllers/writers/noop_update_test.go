@@ -38,7 +38,7 @@ func TestIstioWritersDontUpdateUnchangedPolicies(t *testing.T) {
 	t.Run("Gateway (L4)", func(t *testing.T) {
 		gw := testL4Gateway("my-gateway", "mynamespace")
 		c, updates := countingAPUpdates(t, gw)
-		w := NewIstioL4Writer(c, "ingress-allowlisting-controller", "ipam.adevinta.com")
+		w := NewIstioL4Writer(c, "ingress-allowlisting-controller", "ipam.runetes.dev")
 
 		require.NoError(t, w.Apply(ctx, istioL7Scheme, gw, []string{"10.0.0.0/8"}))
 		require.NoError(t, w.Apply(ctx, istioL7Scheme, gw, []string{"10.0.0.0/8"}))
@@ -66,7 +66,7 @@ func TestIstioWritersDontUpdateUnchangedPolicies(t *testing.T) {
 	t.Run("HTTPRoute (L7, merged)", func(t *testing.T) {
 		cidrs := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 		route := testRoute("svc-a", "ns-a", "svc-a.example.com")
-		route.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+		route.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 		gw := testGateway("my-gw", "gw-ns")
 		c, updates := countingAPUpdates(t, cidrs, route, gw)
 		w := newIstioL7Writer(c)

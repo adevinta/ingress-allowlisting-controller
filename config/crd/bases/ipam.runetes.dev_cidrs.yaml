@@ -4,20 +4,20 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.16.4
-  name: clustercidrs.ipam.adevinta.com
+  name: cidrs.ipam.runetes.dev
 spec:
-  group: ipam.adevinta.com
+  group: ipam.runetes.dev
   names:
-    kind: ClusterCIDRs
-    listKind: ClusterCIDRsList
-    plural: clustercidrs
-    singular: clustercidrs
-  scope: Cluster
+    kind: CIDRs
+    listKind: CIDRsList
+    plural: cidrs
+    singular: cidrs
+  scope: Namespaced
   versions:
   - name: v1alpha1
     schema:
       openAPIV3Schema:
-        description: ClusterCIDRs is the Schema for the ClusterCIDRs API
+        description: CIDRs is the Schema for the CIDRs API
         properties:
           apiVersion:
             description: |-

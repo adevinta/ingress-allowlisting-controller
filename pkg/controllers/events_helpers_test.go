@@ -6,7 +6,7 @@ import (
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // newTestCidrResolver returns a resolver whose Events go to a fake recorder, read with

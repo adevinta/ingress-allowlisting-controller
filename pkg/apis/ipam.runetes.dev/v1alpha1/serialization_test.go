@@ -10,7 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/serializer/json"
 	"k8s.io/kubectl/pkg/scheme"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -41,11 +41,11 @@ func TestSerialization(t *testing.T) {
 		nil,
 	).Encode(&cidr, buffer))
 
-	assert.JSONEq(t, `{"kind":"CIDRs","apiVersion":"ipam.adevinta.com/v1alpha1","metadata":{},"spec":{"location":{},"cidrs":["127.0.0.1/24"]}, "status":{"lastUpdate":null}}`, buffer.String())
+	assert.JSONEq(t, `{"kind":"CIDRs","apiVersion":"ipam.runetes.dev/v1alpha1","metadata":{},"spec":{"location":{},"cidrs":["127.0.0.1/24"]}, "status":{"lastUpdate":null}}`, buffer.String())
 }
 
 func TestDeserialization(t *testing.T) {
-	serialized := `apiVersion: ipam.adevinta.com/v1alpha1
+	serialized := `apiVersion: ipam.runetes.dev/v1alpha1
 kind: CIDRs
 spec:
   cidrs:
@@ -59,7 +59,7 @@ spec:
 		t,
 		&v1alpha1.CIDRs{
 			TypeMeta: metav1.TypeMeta{
-				APIVersion: "ipam.adevinta.com/v1alpha1",
+				APIVersion: "ipam.runetes.dev/v1alpha1",
 				Kind:       "CIDRs",
 			},
 			Spec: v1alpha1.CIDRsSpec{
@@ -99,11 +99,11 @@ func TestClusterCIDRsSerialization(t *testing.T) {
 		nil,
 	).Encode(&cidr, buffer))
 
-	assert.JSONEq(t, `{"kind":"ClusterCIDRs","apiVersion":"ipam.adevinta.com/v1alpha1","metadata":{},"spec":{"location":{},"cidrs":["127.0.0.1/24"]}, "status":{"lastUpdate":null}}`, buffer.String())
+	assert.JSONEq(t, `{"kind":"ClusterCIDRs","apiVersion":"ipam.runetes.dev/v1alpha1","metadata":{},"spec":{"location":{},"cidrs":["127.0.0.1/24"]}, "status":{"lastUpdate":null}}`, buffer.String())
 }
 
 func TestClusterCIDRsDeserialization(t *testing.T) {
-	serialized := `apiVersion: ipam.adevinta.com/v1alpha1
+	serialized := `apiVersion: ipam.runetes.dev/v1alpha1
 kind: ClusterCIDRs
 spec:
   cidrs:
@@ -117,7 +117,7 @@ spec:
 		t,
 		&v1alpha1.ClusterCIDRs{
 			TypeMeta: metav1.TypeMeta{
-				APIVersion: "ipam.adevinta.com/v1alpha1",
+				APIVersion: "ipam.runetes.dev/v1alpha1",
 				Kind:       "ClusterCIDRs",
 			},
 			Spec: v1alpha1.CIDRsSpec{

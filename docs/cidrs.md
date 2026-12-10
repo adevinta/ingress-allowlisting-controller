@@ -5,13 +5,13 @@ annotation. Two kinds exist:
 
 | Kind | API group | Scope | Referenced by annotation |
 |---|---|---|---|
-| `CIDRs` | `ipam.adevinta.com/v1alpha1` | namespace | `ipam.adevinta.com/allowlist-group` |
-| `ClusterCIDRs` | `ipam.adevinta.com/v1alpha1` | cluster | `ipam.adevinta.com/cluster-allowlist-group` |
+| `CIDRs` | `ipam.runetes.dev/v1alpha1` | namespace | `ipam.runetes.dev/allowlist-group` |
+| `ClusterCIDRs` | `ipam.runetes.dev/v1alpha1` | cluster | `ipam.runetes.dev/cluster-allowlist-group` |
 
 ## Static CIDRs
 
 ```yaml
-apiVersion: ipam.adevinta.com/v1alpha1
+apiVersion: ipam.runetes.dev/v1alpha1
 kind: CIDRs
 metadata:
   name: team-ips
@@ -23,7 +23,7 @@ spec:
 ```
 
 ```yaml
-apiVersion: ipam.adevinta.com/v1alpha1
+apiVersion: ipam.runetes.dev/v1alpha1
 kind: ClusterCIDRs
 metadata:
   name: cloudfront
@@ -35,7 +35,7 @@ spec:
 ```
 
 The annotation value can be a comma-separated list of object names:
-`ipam.adevinta.com/cluster-allowlist-group: office-ips,cloudfront,partner-cidrs`
+`ipam.runetes.dev/cluster-allowlist-group: office-ips,cloudfront,partner-cidrs`
 
 ## Status
 
@@ -58,7 +58,7 @@ The controller writes the result to the object's status:
 CIDR objects can fetch their IP list from a remote HTTP endpoint and refresh it periodically.
 
 ```yaml
-apiVersion: ipam.adevinta.com/v1alpha1
+apiVersion: ipam.runetes.dev/v1alpha1
 kind: CIDRs
 metadata:
   name: aws-ec2
@@ -110,10 +110,10 @@ watched. When it is on (`--http-headers-enabled`, chart `httpHeadersEnabled: tru
 
 - **Only labelled Secrets and ConfigMaps can be read.** The controller caches and reads only the
   ones matching `--secret-label-selector` (chart `secretLabelSelector`), by default
-  `<annotation-prefix>/cidr-header-source=true`, e.g. `ipam.adevinta.com/cidr-header-source=true`,
+  `<annotation-prefix>/cidr-header-source=true`, e.g. `ipam.runetes.dev/cidr-header-source=true`,
   or `example.com/cidr-header-source=true` with `--annotation-prefix=example.com`.
   Any other one is "not found", even though its RBAC allows more. Label the ones you reference:
-  `kubectl label secret aws-auth-headers ipam.adevinta.com/cidr-header-source=true`.
+  `kubectl label secret aws-auth-headers ipam.runetes.dev/cidr-header-source=true`.
 - **`--cidr-source-allowlist` is required** (chart `cidrSource.allowlist`), or the controller
   refuses to start (and the chart to render). Header values only go to the listed origins, not to
   whatever host the author of an object writes in `uri`.
@@ -481,7 +481,7 @@ Every key is optional; an unset key keeps the default. Things to know:
 
 | Flag | Default | Description |
 |---|---|---|
-| `--annotation-prefix` | `ipam.adevinta.com` | Prefix for all controller annotations, and for the ownership labels on the resources it creates. Change this to run two instances of the controller side by side: each acts only on its own annotations and its own resources. |
+| `--annotation-prefix` | `ipam.runetes.dev` | Prefix for all controller annotations, and for the ownership labels on the resources it creates. Change this to run two instances of the controller side by side: each acts only on its own annotations and its own resources. |
 | `--http-headers-enabled` | `false` | Enable reading Secrets and ConfigMaps as HTTP header sources for remote CIDR fetches (the `headersFrom` field; chart: `httpHeadersEnabled: true`). Requires `--cidr-source-allowlist`; only Secrets and ConfigMaps matching `--secret-label-selector` can be read. While it is off, `headersFrom` is ignored and no Secret or ConfigMap is read or watched. See [Headers from Secrets and ConfigMaps](#headers-from-secrets-and-configmaps-headersfrom). |
 | `--cidr-source-min-mask-ipv4` | `8` | Widest IPv4 prefix accepted from a remote CIDR source (range 1–32). See [Breadth limit](#breadth-limit-on-remote-sources). |
 | `--cidr-source-min-mask-ipv6` | `20` | Widest IPv6 prefix accepted from a remote CIDR source (range 1–128). |
@@ -563,7 +563,7 @@ different namespaces each require an independent lookup and do not benefit from 
 **Instead of this:**
 
 ```yaml
-apiVersion: ipam.adevinta.com/v1alpha1
+apiVersion: ipam.runetes.dev/v1alpha1
 kind: CIDRs
 metadata:
   name: vpn
@@ -571,7 +571,7 @@ metadata:
 spec:
   cidrs: ["10.0.0.0/8"]
 ---
-apiVersion: ipam.adevinta.com/v1alpha1
+apiVersion: ipam.runetes.dev/v1alpha1
 kind: CIDRs
 metadata:
   name: vpn
@@ -583,7 +583,7 @@ spec:
 **Prefer this:**
 
 ```yaml
-apiVersion: ipam.adevinta.com/v1alpha1
+apiVersion: ipam.runetes.dev/v1alpha1
 kind: ClusterCIDRs
 metadata:
   name: vpn
@@ -591,4 +591,4 @@ spec:
   cidrs: ["10.0.0.0/8"]
 ```
 
-And reference it with `ipam.adevinta.com/cluster-allowlist-group: vpn` on all HTTPRoutes.
+And reference it with `ipam.runetes.dev/cluster-allowlist-group: vpn` on all HTTPRoutes.

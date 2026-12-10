@@ -195,7 +195,7 @@ allowlist.
 
 ## Merge mode security warning
 
-Merge mode (`ipam.adevinta.com/merge`) is designed for staging environments only. Any
+Merge mode (`ipam.runetes.dev/merge`) is designed for staging environments only. Any
 namespace in the cluster that sets the same merge key and points to the same gateway is pulled
 into the shared `AuthorizationPolicy`. A team controlling a different namespace could add
 their application's hostnames and CIDRs to your policy, potentially opening access to their
@@ -238,7 +238,7 @@ Restarting the controller is sufficient to clean up orphans.
 
 **Hard reset** (here for the default prefix; only this instance's resources):
 ```bash
-kubectl delete authorizationpolicies -A -l app.kubernetes.io/managed-by=ingress-allowlisting-controller,ipam.adevinta.com/owner-name
+kubectl delete authorizationpolicies -A -l app.kubernetes.io/managed-by=ingress-allowlisting-controller,ipam.runetes.dev/owner-name
 kubectl rollout restart deployment/ingress-allowlisting-controller -n <namespace>
 ```
 

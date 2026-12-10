@@ -20,7 +20,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"k8s.io/client-go/util/jsonpath"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 )
 
 const (

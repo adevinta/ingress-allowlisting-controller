@@ -6,7 +6,7 @@ leaderElection:
   # --enable-leader-election, with a namespaced Role for the lease and its Events.
   enabled: false
 image:
-  fullyQualifiedURL: ghcr.io/adevinta/ingress-allowlisting-controller:de26113a795d2b7b4f9011ebf2c68a08117b613e
+  fullyQualifiedURL: ghcr.io/runetes/ingress-allowlisting-controller:de26113a795d2b7b4f9011ebf2c68a08117b613e
 
 pullPolicy: IfNotPresent
 # Memory: a remote CIDR source needs roughly 25-30x its body size while it is decoded and
@@ -95,7 +95,7 @@ tolerations: []
 # Log level: panic, fatal, error, warn, info, debug or trace. debug also shows the per-object
 # "does not have the allowlist group annotation" lines.
 logLevel: info
-annotationPrefix: "ipam.adevinta.com"
+annotationPrefix: "ipam.runetes.dev"
 # Read Secrets and ConfigMaps for the headersFrom of remote CIDR sources. Off by default: it needs
 # cluster-wide read access to Secrets and ConfigMaps. When on:
 # - only Secrets and ConfigMaps with the labels of secretLabelSelector can be read (the controller

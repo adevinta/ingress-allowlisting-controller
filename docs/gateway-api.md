@@ -30,8 +30,8 @@ Or directly: `--gateway-support-enabled --httproute-support-enabled`.
 
 | Annotation | Scope | Description |
 |---|---|---|
-| `ipam.adevinta.com/allowlist-group` | namespace | Reference a `CIDRs` object in the same namespace |
-| `ipam.adevinta.com/cluster-allowlist-group` | cluster | Reference a `ClusterCIDRs` object |
+| `ipam.runetes.dev/allowlist-group` | namespace | Reference a `CIDRs` object in the same namespace |
+| `ipam.runetes.dev/cluster-allowlist-group` | cluster | Reference a `ClusterCIDRs` object |
 
 Both accept a comma-separated list. Apply them to the `Gateway` or `HTTPRoute` object.
 
@@ -64,7 +64,7 @@ metadata:
   name: my-gateway
   namespace: my-app
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
 ```
 
 Generated in `my-app`:
@@ -109,7 +109,7 @@ metadata:
   name: my-route
   namespace: my-app
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
 spec:
   parentRefs:
   - name: my-gateway
@@ -180,7 +180,7 @@ merged AP. Things to know:
 ### Granularity
 
 By default one AP is created per HTTPRoute rule (per path set). Use the
-`ipam.adevinta.com/granularity` annotation to change this:
+`ipam.runetes.dev/granularity` annotation to change this:
 
 | Value | AP count | `to` block |
 |---|---|---|
@@ -190,7 +190,7 @@ By default one AP is created per HTTPRoute rule (per path set). Use the
 ### Merge mode
 
 For staging environments where multiple namespace-isolated instances of the same application
-share a cross-namespace gateway, set `ipam.adevinta.com/merge` to a shared key. All HTTPRoutes
+share a cross-namespace gateway, set `ipam.runetes.dev/merge` to a shared key. All HTTPRoutes
 with the same key and the same target gateway are merged into a single AP.
 
 Routes with the same sorted CIDR set share one `from` block; routes with different CIDR sets
@@ -221,8 +221,8 @@ members rebuild the merged AP without it, and the last one leaving deletes it.
 # ns-staging00
 metadata:
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
-    ipam.adevinta.com/merge: chaos-monkey
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/merge: chaos-monkey
 spec:
   parentRefs:
   - name: cross-namespace-public
@@ -233,8 +233,8 @@ spec:
 # ns-staging01
 metadata:
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
-    ipam.adevinta.com/merge: chaos-monkey   # same key → merged into one AP
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/merge: chaos-monkey   # same key → merged into one AP
 spec:
   parentRefs:
   - name: cross-namespace-public
@@ -253,10 +253,10 @@ To restrict the informer cache to only opted-in HTTPRoutes:
 ```yaml
 httproute:
   enabled: true
-  labelSelector: "ipam.adevinta.com/allowlisting=enabled"
+  labelSelector: "ipam.runetes.dev/allowlisting=enabled"
 ```
 
-Or: `--httproute-label-selector=ipam.adevinta.com/allowlisting=enabled`.
+Or: `--httproute-label-selector=ipam.runetes.dev/allowlisting=enabled`.
 
 The selector only filters what the controller caches: it is not a security boundary. If tenants
 can set the label on their own routes, every tenant can opt in. See
@@ -281,7 +281,7 @@ metadata:
   labels:
     example.com/allowlisting: enabled   # required if --httproute-label-selector is set
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips
+    ipam.runetes.dev/cluster-allowlist-group: office-ips
 spec:
   parentRefs:
   - name: traefik-gateway

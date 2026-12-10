@@ -13,7 +13,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 )
 
 // TestGatewayWithOthersPolicyGetsAWarningNotARetry verifies that when the policy a Gateway needs
@@ -26,7 +26,7 @@ func TestGatewayWithOthersPolicyGetsAWarningNotARetry(t *testing.T) {
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"10.0.0.0/8"}},
 	}
 	gateway := &gatewayApiv1.Gateway{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "my-gw", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet"}},
+		ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "my-gw", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet"}},
 		Spec:       gatewayApiv1.GatewaySpec{GatewayClassName: "istio"},
 	}
 	theirs := &istiosecurityv1.AuthorizationPolicy{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "my-gw", Labels: map[string]string{

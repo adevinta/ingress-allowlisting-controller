@@ -19,5 +19,5 @@ could go to any host); fail here already.
 {{- fail "httpHeadersEnabled needs cidrSource.allowlist: header values only go to the listed origins." }}
 {{- end }}
 {{- if .Values.legacyGroupVersion }}
-{{- fail (printf "legacyGroupVersion (%s) is no longer supported. Upgrading would delete the legacy CIDRs/ClusterCIDRs CRDs and every object in them. Move the objects to ipam.adevinta.com, then unset legacyGroupVersion." .Values.legacyGroupVersion) }}
+{{- fail (printf "legacyGroupVersion (%s) is no longer supported. Upgrading would delete the legacy CIDRs/ClusterCIDRs CRDs and every object in them. Move the objects to ipam.runetes.dev, then unset legacyGroupVersion." .Values.legacyGroupVersion) }}
 {{- end }}

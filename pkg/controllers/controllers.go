@@ -20,9 +20,9 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 
@@ -121,7 +121,7 @@ type SetupOptions struct {
 	HTTPHeadersEnabled bool
 	// NamePrefix tells several controller instances apart (controller names, managed-by label).
 	NamePrefix string
-	// AnnotationPrefix is the prefix of the allowlist annotations, e.g. ipam.adevinta.com.
+	// AnnotationPrefix is the prefix of the allowlist annotations, e.g. ipam.runetes.dev.
 	AnnotationPrefix string
 	// CIDRSource are the guardrails for remote CIDR sources; unset fields take the defaults.
 	CIDRSource CIDRSourceOptions

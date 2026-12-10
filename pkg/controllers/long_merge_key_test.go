@@ -17,8 +17,8 @@ import (
 
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
 )
 
 // longMergeKey is a valid merge key longer than a label value (63): the merged AP's owner-name
@@ -29,9 +29,9 @@ var longMergeKey = "shop-" + strings.Repeat("a", 70)
 // none), with the allowlist "allowlist".
 func mergeRoute(name, ns, key string) *gatewayApiv1.HTTPRoute {
 	gwNS := gatewayApiv1.Namespace("gw-ns")
-	annotations := map[string]string{"ipam.adevinta.com/allowlist-group": "allowlist"}
+	annotations := map[string]string{"ipam.runetes.dev/allowlist-group": "allowlist"}
 	if key != "" {
-		annotations["ipam.adevinta.com/merge"] = key
+		annotations["ipam.runetes.dev/merge"] = key
 	}
 	return &gatewayApiv1.HTTPRoute{
 		ObjectMeta: v1.ObjectMeta{Name: name, Namespace: ns, Annotations: annotations},
@@ -84,12 +84,12 @@ func TestLongMergeKeyMergedPolicyIsKept(t *testing.T) {
 	r.runStartupCleanup(ctx)
 	assert.True(t, exists(), "startup cleanup: the group still has routes")
 
-	routeA.Annotations["ipam.adevinta.com/merge"] = ""
+	routeA.Annotations["ipam.runetes.dev/merge"] = ""
 	require.NoError(t, c.Update(ctx, routeA))
 	reconcileMergeRoute(t, r, "ns", "route-a")
 	assert.True(t, exists(), "route-b is still in the group")
 
-	routeB.Annotations["ipam.adevinta.com/merge"] = ""
+	routeB.Annotations["ipam.runetes.dev/merge"] = ""
 	require.NoError(t, c.Update(ctx, routeB))
 	reconcileMergeRoute(t, r, "ns", "route-b")
 	assert.False(t, exists(), "the last route left: deleted")
@@ -124,7 +124,7 @@ func TestMergedCleanupListsRoutesOnce(t *testing.T) {
 		// The members leave without a reconcile: their merged APs look orphaned to the next one.
 		route := &gatewayApiv1.HTTPRoute{}
 		require.NoError(t, base.Get(ctx, client.ObjectKey{Namespace: "ns", Name: "member-" + key}, route))
-		delete(route.Annotations, "ipam.adevinta.com/merge")
+		delete(route.Annotations, "ipam.runetes.dev/merge")
 		require.NoError(t, base.Update(ctx, route))
 	}
 

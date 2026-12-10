@@ -14,7 +14,7 @@ import (
 	istioApiSecurityV1 "istio.io/api/security/v1"
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 const testManagedBy = "ingress-allowlisting-controller"
@@ -34,7 +34,7 @@ func TestCreatedObjectsCarryOwnerLabels(t *testing.T) {
 	route := testRoute("my-route", "gw-ns", "app.example.com")
 	cidrs := testCIDRs("allowlist", "gw-ns", "1.2.3.4/32")
 	merged := testRoute("svc-a", "gw-ns", "svc-a.example.com")
-	merged.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	merged.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	c := fake.NewClientBuilder().WithScheme(istioL7Scheme).WithObjects(gw, route, cidrs, merged).Build()
 
 	require.NoError(t, NewIstioL4Writer(c, testManagedBy, resolvers.DefaultPrefix).Apply(ctx, istioL7Scheme, gw, []string{"10.0.0.0/8"}))
@@ -44,10 +44,10 @@ func TestCreatedObjectsCarryOwnerLabels(t *testing.T) {
 
 	want := func(kind, ns, name string) map[string]string {
 		return map[string]string{
-			"app.kubernetes.io/managed-by":      testManagedBy,
-			"ipam.adevinta.com/owner-kind":      kind,
-			"ipam.adevinta.com/owner-namespace": ns,
-			"ipam.adevinta.com/owner-name":      name,
+			"app.kubernetes.io/managed-by":     testManagedBy,
+			"ipam.runetes.dev/owner-kind":      kind,
+			"ipam.runetes.dev/owner-namespace": ns,
+			"ipam.runetes.dev/owner-name":      name,
 		}
 	}
 	assert.Equal(t, want("Gateway", "gw-ns", "my-gw"), getPolicy(t, c, "gw-ns", "my-gw").Labels, "Gateway policy")

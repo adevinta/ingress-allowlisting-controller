@@ -7,8 +7,8 @@ import (
 	log "github.com/adevinta/go-log-toolkit"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // policyConflictReason is the reason of the Warning Event when the policy or Middleware an object

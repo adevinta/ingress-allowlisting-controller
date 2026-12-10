@@ -15,8 +15,8 @@ The controller watches `Ingress` resources and maintains the
 
 | Annotation | Scope | Description |
 |---|---|---|
-| `ipam.adevinta.com/allowlist-group` | namespace | Reference a `CIDRs` object in the same namespace |
-| `ipam.adevinta.com/cluster-allowlist-group` | cluster | Reference a `ClusterCIDRs` object |
+| `ipam.runetes.dev/allowlist-group` | namespace | Reference a `CIDRs` object in the same namespace |
+| `ipam.runetes.dev/cluster-allowlist-group` | cluster | Reference a `ClusterCIDRs` object |
 
 Both annotations accept a comma-separated list of object names.
 
@@ -29,7 +29,7 @@ metadata:
   name: my-app
   namespace: my-app
   annotations:
-    ipam.adevinta.com/cluster-allowlist-group: office-ips,cloudfront
+    ipam.runetes.dev/cluster-allowlist-group: office-ips,cloudfront
 spec:
   rules:
   - host: app.example.com

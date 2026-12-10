@@ -16,7 +16,7 @@ import (
 
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
 )
 
 // enqueued returns the requests the merge sibling watch adds for these events.
@@ -102,7 +102,7 @@ func TestRouteBeingDeleted(t *testing.T) {
 		r := newHTTPRouteReconciler(t, c, extendedScheme)
 		own := func() int {
 			list := &istiosecurityv1.AuthorizationPolicyList{}
-			require.NoError(t, c.List(ctx, list, client.MatchingLabels{writers.OwnerNameLabel("ipam.adevinta.com"): "route-a"}))
+			require.NoError(t, c.List(ctx, list, client.MatchingLabels{writers.OwnerNameLabel("ipam.runetes.dev"): "route-a"}))
 			return len(list.Items)
 		}
 		reconcileMergeRoute(t, r, "ns", "route-a")
@@ -142,7 +142,7 @@ func TestRouteBeingDeleted(t *testing.T) {
 func TestGatewayBeingDeleted(t *testing.T) {
 	ctx := context.Background()
 	gw := newTestGateway("my-gw", "ns", "istio")
-	gw.Annotations = map[string]string{"ipam.adevinta.com/allowlist-group": "allowlist"}
+	gw.Annotations = map[string]string{"ipam.runetes.dev/allowlist-group": "allowlist"}
 	gw.Finalizers = []string{"example.com/hold"}
 	c := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(allowlist("ns"), gw, newIstioGatewayClass("istio")).Build()
 	r := newGatewayReconciler(t, c, extendedScheme)

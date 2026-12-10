@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	netv1 "k8s.io/api/networking/v1"
@@ -44,7 +44,7 @@ func TestGetCidrsFromObjectWithCache_MetricsEmittedOnCacheHit(t *testing.T) {
 	resolver := CidrResolver{Client: c, AnnotationPrefix: DefaultPrefix}
 	cache := NewResolutionCache()
 
-	ann := map[string]string{"ipam.adevinta.com/cluster-allowlist-group": "missing-vpn"}
+	ann := map[string]string{"ipam.runetes.dev/cluster-allowlist-group": "missing-vpn"}
 	objA := &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: "svc-a", Namespace: "ns-a", Annotations: ann}}
 	objB := &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: "svc-b", Namespace: "ns-b", Annotations: ann}}
 

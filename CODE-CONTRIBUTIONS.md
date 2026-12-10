@@ -65,7 +65,7 @@ write small PRs:
 * include it in the description, so you can get the context of the origin of the it.
 * Separate _vendor_ code either in another _commit_ or in another PR.
 * Create small PRs against a main-task Pull-Request. Another option could be to use
-* [Maiao](https://github.com/adevinta/maiao), when you have write accesses to the code repository.
+* [Maiao](https://github.com/runetes/maiao), when you have write accesses to the code repository.
 * Use [feature toggles](https://martinfowler.com/articles/feature-toggles.html) if you don't want the new code to run in
   production just yet.
 
@@ -84,9 +84,9 @@ share knowledge.
 **ProTip™**: If you write the _why_ in the commit message and have a single commit in the PR, GitHub will propagate that into the
 PR description upon creation.
 
-**ProTip™**: If you write the _why_ in the commit message and use [maiao](https://github.com/adevinta/maiao), the PR
+**ProTip™**: If you write the _why_ in the commit message and use [maiao](https://github.com/runetes/maiao), the PR
 description will automatically be maintained from the commit message upon updates.
-Here's an [example](https://github.com/adevinta/noe/pull/84).
+Here's an [example](https://github.com/runetes/noe/pull/84).
 
 There are [plenty](https://chris.beams.io/posts/git-commit/) of
 [resources](https://www.freecodecamp.org/news/writing-good-commit-messages-a-practical-guide/) on how to write good commit

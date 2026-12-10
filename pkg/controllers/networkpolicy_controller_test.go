@@ -8,8 +8,8 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -43,8 +43,8 @@ func TestReconcileNetworkPolicy(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/cluster-allowlist-group": "globalnet",
-				"ipam.adevinta.com/allowlist-group":         "localnet,dnssource",
+				"ipam.runetes.dev/cluster-allowlist-group": "globalnet",
+				"ipam.runetes.dev/allowlist-group":         "localnet,dnssource",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -86,7 +86,7 @@ func TestReconcileNetworkPolicyWithClusterCIDR(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/cluster-allowlist-group": "globalnet,anotherglobalnet",
+				"ipam.runetes.dev/cluster-allowlist-group": "globalnet,anotherglobalnet",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -121,7 +121,7 @@ func TestReconcileNetworkPolicyIngressType(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -155,7 +155,7 @@ func TestReconcileNetworkPolicyBothIngressAndEgress(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -190,7 +190,7 @@ func TestReconcileNetworkPolicyDefaultPolicyType(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -240,7 +240,7 @@ func TestReconcileNetworkPolicyPartialNotFound(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet,notexisting",
+				"ipam.runetes.dev/allowlist-group": "localnet,notexisting",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -278,7 +278,7 @@ func TestReconcileNetworkPolicyWithInvalidCIDRIpsNoError(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet,dnssource",
+				"ipam.runetes.dev/allowlist-group": "localnet,dnssource",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -312,7 +312,7 @@ func TestReconcileNetworkPolicyAllCIDRsNotFound(t *testing.T) {
 				Name:      "test-policy",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/allowlist-group": "notexisting,alsonotexisting",
+					"ipam.runetes.dev/allowlist-group": "notexisting,alsonotexisting",
 				},
 			},
 			Spec: netv1.NetworkPolicySpec{
@@ -338,7 +338,7 @@ func TestReconcileNetworkPolicyAllCIDRsNotFound(t *testing.T) {
 				Name:      "test-policy",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/cluster-allowlist-group": "notexisting,alsonotexisting",
+					"ipam.runetes.dev/cluster-allowlist-group": "notexisting,alsonotexisting",
 				},
 			},
 			Spec: netv1.NetworkPolicySpec{
@@ -374,7 +374,7 @@ func TestReconcileNetworkPolicyOverwriteExistingRules(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -421,7 +421,7 @@ func TestReconcileNetworkPolicyOverwriteExistingRulesWithPort(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -486,7 +486,7 @@ func TestReconcileNetworkPolicyOverwriteExistingRulesWithPortsBadSpec(t *testing
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -536,7 +536,7 @@ func TestReconcileNetworkPolicyMultipleRulesNotRetried(t *testing.T) {
 		ObjectMeta: v1.ObjectMeta{
 			Name:        "test-policy",
 			Namespace:   "mynamespace",
-			Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet"},
+			Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet"},
 		},
 		Spec: netv1.NetworkPolicySpec{
 			PolicyTypes: []netv1.PolicyType{netv1.PolicyTypeIngress},
@@ -578,7 +578,7 @@ func TestReconcileNetworkPolicyApiError(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "notexisting",
+				"ipam.runetes.dev/allowlist-group": "notexisting",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -607,7 +607,7 @@ func TestReconcileNetworkPolicyInvalidAnnotationFormat(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet, dnssource", // Space after comma
+				"ipam.runetes.dev/allowlist-group": "localnet, dnssource", // Space after comma
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{
@@ -638,7 +638,7 @@ func TestNetworkPolicyToNetworkPoliciesMapper(t *testing.T) {
 				Name:      "test",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/allowlist-group": "localnet,dnssource",
+					"ipam.runetes.dev/allowlist-group": "localnet,dnssource",
 				},
 			},
 		}
@@ -646,7 +646,7 @@ func TestNetworkPolicyToNetworkPoliciesMapper(t *testing.T) {
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: v1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		}
-		requests := newNetworkPoliciesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newNetworkPoliciesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 1)
 		assert.Equal(t, requests[0].Name, "test")
 	})
@@ -657,7 +657,7 @@ func TestNetworkPolicyToNetworkPoliciesMapper(t *testing.T) {
 				Name:      "test",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/allowlist-group": "dnssource",
+					"ipam.runetes.dev/allowlist-group": "dnssource",
 				},
 			},
 		}
@@ -665,7 +665,7 @@ func TestNetworkPolicyToNetworkPoliciesMapper(t *testing.T) {
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: v1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		}
-		requests := newNetworkPoliciesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newNetworkPoliciesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 0)
 	})
 
@@ -678,7 +678,7 @@ func TestNetworkPolicyToNetworkPoliciesMapper(t *testing.T) {
 				Name:      "test2",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/allowlist-group": "dnssource",
+					"ipam.runetes.dev/allowlist-group": "dnssource",
 				},
 			},
 		}
@@ -686,7 +686,7 @@ func TestNetworkPolicyToNetworkPoliciesMapper(t *testing.T) {
 		cidr := ipamv1alpha1.CIDRs{
 			ObjectMeta: v1.ObjectMeta{Name: "dnssource", Namespace: "mynamespace"},
 		}
-		requests := newNetworkPoliciesFromCIDRFuncMap(k8sClient, "ipam.adevinta.com/allowlist-group")(context.Background(), &cidr)
+		requests := newNetworkPoliciesFromCIDRFuncMap(k8sClient, "ipam.runetes.dev/allowlist-group")(context.Background(), &cidr)
 		assert.Len(t, requests, 1)
 		assert.Equal(t, requests[0].Name, "test2")
 	})
@@ -699,7 +699,7 @@ func TestClusterCidrToNetworkPoliciesMapper(t *testing.T) {
 				Name:      "test",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/cluster-allowlist-group": "localnet,dnssource",
+					"ipam.runetes.dev/cluster-allowlist-group": "localnet,dnssource",
 				},
 			},
 		}
@@ -719,7 +719,7 @@ func TestClusterCidrToNetworkPoliciesMapper(t *testing.T) {
 				Name:      "test",
 				Namespace: "mynamespace",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/cluster-allowlist-group": "dnssource",
+					"ipam.runetes.dev/cluster-allowlist-group": "dnssource",
 				},
 			},
 		}
@@ -738,7 +738,7 @@ func TestClusterCidrToNetworkPoliciesMapper(t *testing.T) {
 				Name:      "test1",
 				Namespace: "namespace1",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/cluster-allowlist-group": "globalnet",
+					"ipam.runetes.dev/cluster-allowlist-group": "globalnet",
 				},
 			},
 		}
@@ -747,7 +747,7 @@ func TestClusterCidrToNetworkPoliciesMapper(t *testing.T) {
 				Name:      "test2",
 				Namespace: "namespace1",
 				Annotations: map[string]string{
-					"ipam.adevinta.com/cluster-allowlist-group": "globalnet,other",
+					"ipam.runetes.dev/cluster-allowlist-group": "globalnet,other",
 				},
 			},
 		}
@@ -778,7 +778,7 @@ func TestReconcileNetworkPolicySkipsUpdateWhenUnchanged(t *testing.T) {
 			Name:      "test-policy",
 			Namespace: "mynamespace",
 			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
+				"ipam.runetes.dev/allowlist-group": "localnet",
 			},
 		},
 		Spec: netv1.NetworkPolicySpec{

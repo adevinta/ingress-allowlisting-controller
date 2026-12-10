@@ -63,7 +63,7 @@ rules:
   - patch
   - watch
 - apiGroups:
-  - ipam.adevinta.com
+  - ipam.runetes.dev
   resources:
   - cidrs
   - clustercidrs
@@ -72,7 +72,7 @@ rules:
   - list
   - watch
 - apiGroups:
-  - ipam.adevinta.com
+  - ipam.runetes.dev
   resources:
   - cidrs/status
   - clustercidrs/status

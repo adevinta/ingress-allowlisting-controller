@@ -15,8 +15,8 @@ import (
 
 	k8s "github.com/adevinta/go-k8s-toolkit"
 	"github.com/adevinta/go-testutils-toolkit"
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
@@ -317,8 +317,8 @@ func newIngress(namespace, name, cidrs, clustercidrs string) *networkingv1.Ingre
 			Name:      name,
 			Namespace: namespace,
 			Annotations: map[string]string{
-				"ipam.adevinta.com/cluster-allowlist-group": cidrs,
-				"ipam.adevinta.com/allowlist-group":         clustercidrs,
+				"ipam.runetes.dev/cluster-allowlist-group": cidrs,
+				"ipam.runetes.dev/allowlist-group":         clustercidrs,
 			},
 		},
 		Spec: networkingv1.IngressSpec{

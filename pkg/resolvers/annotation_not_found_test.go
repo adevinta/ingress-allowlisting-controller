@@ -12,7 +12,7 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 func unannotatedIngress() *netv1.Ingress {
@@ -31,7 +31,7 @@ func TestErrAnnotationNotFound(t *testing.T) {
 		r := newResolver()
 		_, err := r.GetCidrsFromObject(context.Background(), unannotatedIngress())
 		require.ErrorIs(t, err, resolvers.ErrAnnotationNotFound)
-		assert.Contains(t, err.Error(), `"ipam.adevinta.com/allowlist-group" or "ipam.adevinta.com/cluster-allowlist-group"`)
+		assert.Contains(t, err.Error(), `"ipam.runetes.dev/allowlist-group" or "ipam.runetes.dev/cluster-allowlist-group"`)
 	})
 
 	t.Run("from any copy of the resolver", func(t *testing.T) {

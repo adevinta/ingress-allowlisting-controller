@@ -16,8 +16,8 @@ import (
 	istioApiSecurityV1 "istio.io/api/security/v1"
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // countingGetClient wraps a client.Client and invokes onGet for every Get call,
@@ -73,9 +73,9 @@ func TestApplyMerged_SameCIDRSet(t *testing.T) {
 	cidr0 := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 	cidr1 := testCIDRs("allowlist", "ns-b", "1.2.3.4/32")
 	route0 := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	route0.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route0.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	route1 := testRoute("svc-b", "ns-b", "svc-b.example.com")
-	route1.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route1.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	gw := testGateway("my-gw", "gw-ns")
 
 	k8sClient := fake.NewClientBuilder().WithScheme(istioL7Scheme).
@@ -101,9 +101,9 @@ func TestApplyMerged_DifferentCIDRSets(t *testing.T) {
 	cidr0 := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 	cidr1 := testCIDRs("allowlist", "ns-b", "5.6.7.8/32")
 	route0 := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	route0.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route0.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	route1 := testRoute("svc-b", "ns-b", "svc-b.example.com")
-	route1.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route1.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	gw := testGateway("my-gw", "gw-ns")
 
 	k8sClient := fake.NewClientBuilder().WithScheme(istioL7Scheme).
@@ -141,7 +141,7 @@ func TestApplyMerged_SameCIDRSameHost(t *testing.T) {
 	pathValue1 := "/api"
 	pathValue2 := "/health"
 	route := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	route.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	route.Spec.Rules = []gatewayApiv1.HTTPRouteRule{
 		{Matches: []gatewayApiv1.HTTPRouteMatch{{Path: &gatewayApiv1.HTTPPathMatch{Value: &pathValue1}}}},
 		{Matches: []gatewayApiv1.HTTPRouteMatch{{Path: &gatewayApiv1.HTTPPathMatch{Value: &pathValue2}}}},
@@ -169,8 +169,8 @@ func TestApplyMerged_GranularityHost(t *testing.T) {
 	cidr := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 	pathValue := "/api"
 	route := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	route.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
-	route.Annotations["ipam.adevinta.com/granularity"] = "host"
+	route.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
+	route.Annotations["ipam.runetes.dev/granularity"] = "host"
 	route.Spec.Rules = []gatewayApiv1.HTTPRouteRule{
 		{Matches: []gatewayApiv1.HTTPRouteMatch{{Path: &gatewayApiv1.HTTPPathMatch{Value: &pathValue}}}},
 	}
@@ -198,12 +198,12 @@ func TestApplyMerged_SamePathsDifferentHosts(t *testing.T) {
 	cidr1 := testCIDRs("allowlist", "ns-b", "1.2.3.4/32")
 	pathValue := "/"
 	routeA := testRoute("svc-a", "ns-a", "host-a.example.com")
-	routeA.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	routeA.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	routeA.Spec.Rules = []gatewayApiv1.HTTPRouteRule{
 		{Matches: []gatewayApiv1.HTTPRouteMatch{{Path: &gatewayApiv1.HTTPPathMatch{Value: &pathValue}}}},
 	}
 	routeB := testRoute("svc-b", "ns-b", "host-b.example.com")
-	routeB.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	routeB.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	routeB.Spec.Rules = []gatewayApiv1.HTTPRouteRule{
 		{Matches: []gatewayApiv1.HTTPRouteMatch{{Path: &gatewayApiv1.HTTPPathMatch{Value: &pathValue}}}},
 	}
@@ -234,10 +234,10 @@ func TestApplyMerged_MixedGranularity(t *testing.T) {
 	cidr1 := testCIDRs("allowlist", "ns-b", "1.2.3.4/32")
 	pathValue := "/api"
 	routeHost := testRoute("svc-host", "ns-a", "shared.example.com")
-	routeHost.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
-	routeHost.Annotations["ipam.adevinta.com/granularity"] = "host"
+	routeHost.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
+	routeHost.Annotations["ipam.runetes.dev/granularity"] = "host"
 	routeRule := testRoute("svc-rule", "ns-b", "shared.example.com")
-	routeRule.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	routeRule.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	routeRule.Spec.Rules = []gatewayApiv1.HTTPRouteRule{
 		{Matches: []gatewayApiv1.HTTPRouteMatch{{Path: &gatewayApiv1.HTTPPathMatch{Value: &pathValue}}}},
 	}
@@ -284,7 +284,7 @@ func TestApplyMerged_DeduplicatesPaths(t *testing.T) {
 	pathValue := "/api"
 	makeRoute := func(name, ns string) *gatewayApiv1.HTTPRoute {
 		r := testRoute(name, ns, "shared.example.com")
-		r.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+		r.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 		r.Spec.Rules = []gatewayApiv1.HTTPRouteRule{
 			{Matches: []gatewayApiv1.HTTPRouteMatch{{Path: &gatewayApiv1.HTTPPathMatch{Value: &pathValue}}}},
 		}
@@ -341,12 +341,12 @@ func TestApplyMerged_MixedLocalAndClusterCIDRs(t *testing.T) {
 	localTwo := testCIDRs("two", "ns-two", "192.168.2.0/24")
 
 	routeOne := testRoute("svc-one", "ns-one", "svc-one.example.com")
-	routeOne.Annotations["ipam.adevinta.com/allowlist-group"] = "one"
-	routeOne.Annotations["ipam.adevinta.com/cluster-allowlist-group"] = "global-net"
+	routeOne.Annotations["ipam.runetes.dev/allowlist-group"] = "one"
+	routeOne.Annotations["ipam.runetes.dev/cluster-allowlist-group"] = "global-net"
 
 	routeTwo := testRoute("svc-two", "ns-two", "svc-two.example.com")
-	routeTwo.Annotations["ipam.adevinta.com/allowlist-group"] = "two"
-	routeTwo.Annotations["ipam.adevinta.com/cluster-allowlist-group"] = "global-net"
+	routeTwo.Annotations["ipam.runetes.dev/allowlist-group"] = "two"
+	routeTwo.Annotations["ipam.runetes.dev/cluster-allowlist-group"] = "global-net"
 
 	gw := testGateway("my-gw", "gw-ns")
 
@@ -403,7 +403,7 @@ func TestApplyMerged_CacheDeduplicatesResolutionsAcrossNamespaces(t *testing.T) 
 			fmt.Sprintf("ns-%d", i),
 			fmt.Sprintf("svc.ns-%d.example.com", i),
 		)
-		r.Annotations["ipam.adevinta.com/cluster-allowlist-group"] = "shared-vpn"
+		r.Annotations["ipam.runetes.dev/cluster-allowlist-group"] = "shared-vpn"
 		siblings = append(siblings, r)
 		objs = append(objs, r)
 	}
@@ -450,22 +450,22 @@ func foreignPolicies(name, mergeKey string) map[string]*istiosecurityv1.Authoriz
 	return map[string]*istiosecurityv1.AuthorizationPolicy{
 		"admin-authored DENY without labels": existingPolicy(name, istioApiSecurityV1.AuthorizationPolicy_DENY, nil),
 		"per-route AP of this controller": existingPolicy(name, istioApiSecurityV1.AuthorizationPolicy_ALLOW, map[string]string{
-			"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-			"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-			"ipam.adevinta.com/owner-namespace": "ns-a",
-			"ipam.adevinta.com/owner-name":      "svc-a",
+			"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+			"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+			"ipam.runetes.dev/owner-namespace": "ns-a",
+			"ipam.runetes.dev/owner-name":      "svc-a",
 		}),
 		"merged AP of another merge key": existingPolicy(name, istioApiSecurityV1.AuthorizationPolicy_ALLOW, map[string]string{
-			"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-			"ipam.adevinta.com/owner-kind":      "Merged",
-			"ipam.adevinta.com/owner-namespace": "MERGED",
-			"ipam.adevinta.com/owner-name":      "other-key",
+			"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+			"ipam.runetes.dev/owner-kind":      "Merged",
+			"ipam.runetes.dev/owner-namespace": "MERGED",
+			"ipam.runetes.dev/owner-name":      "other-key",
 		}),
 		"merged AP of another controller instance": existingPolicy(name, istioApiSecurityV1.AuthorizationPolicy_ALLOW, map[string]string{
-			"app.kubernetes.io/managed-by":      "other-ingress-allowlisting-controller",
-			"ipam.adevinta.com/owner-kind":      "Merged",
-			"ipam.adevinta.com/owner-namespace": "MERGED",
-			"ipam.adevinta.com/owner-name":      mergeKey,
+			"app.kubernetes.io/managed-by":     "other-ingress-allowlisting-controller",
+			"ipam.runetes.dev/owner-kind":      "Merged",
+			"ipam.runetes.dev/owner-namespace": "MERGED",
+			"ipam.runetes.dev/owner-name":      mergeKey,
 		}),
 	}
 }
@@ -479,7 +479,7 @@ func TestApplyMerged_RefusesForeignPolicy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cidrs := testCIDRs("allowlist", "ns-c", "0.0.0.0/0")
 			route := testRoute("attacker", "ns-c", "attacker.example.com")
-			route.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+			route.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 			gw := testGateway("my-gw", "gw-ns")
 
 			k8sClient := fake.NewClientBuilder().WithScheme(istioL7Scheme).
@@ -504,9 +504,9 @@ func TestApplyMerged_UpdatesOwnMergedPolicy(t *testing.T) {
 	cidr0 := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 	cidr1 := testCIDRs("allowlist", "ns-b", "5.6.7.8/32")
 	route0 := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	route0.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route0.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	route1 := testRoute("svc-b", "ns-b", "svc-b.example.com")
-	route1.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route1.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	gw := testGateway("my-gw", "gw-ns")
 
 	k8sClient := fake.NewClientBuilder().WithScheme(istioL7Scheme).
@@ -527,7 +527,7 @@ func TestApplyMerged_UpdatesOwnMergedPolicy(t *testing.T) {
 func TestDeleteMerged_DeletesOwnMergedPolicy(t *testing.T) {
 	cidrs := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 	route := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	route.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	gw := testGateway("my-gw", "gw-ns")
 
 	k8sClient := fake.NewClientBuilder().WithScheme(istioL7Scheme).
@@ -569,9 +569,9 @@ func TestMergedPolicy_BelongsToOneGateway(t *testing.T) {
 	ctx := context.Background()
 	cidrs := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 	routeA := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	routeA.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	routeA.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	routeB := testRoute("svc-b", "ns-a", "svc-b.example.com")
-	routeB.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	routeB.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	gwA, gwB := testGateway("gw-a", "gw-ns"), testGateway("gw-b", "gw-ns")
 	k8sClient := fake.NewClientBuilder().WithScheme(istioL7Scheme).WithObjects(cidrs, routeA, routeB, gwA, gwB).Build()
 	w := newIstioL7Writer(k8sClient)
@@ -598,9 +598,9 @@ func TestApplyMerged_SkipsSiblingWithoutHostnames(t *testing.T) {
 	cidr0 := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 	cidr1 := testCIDRs("allowlist", "ns-b", "0.0.0.0/0")
 	route0 := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	route0.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route0.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	hostless := testRoute("no-hosts", "ns-b")
-	hostless.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	hostless.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	gw := testGateway("my-gw", "gw-ns")
 
 	k8sClient := fake.NewClientBuilder().WithScheme(istioL7Scheme).
@@ -622,7 +622,7 @@ func TestApplyMerged_SkipsSiblingWithoutHostnames(t *testing.T) {
 func TestApplyMerged_DeletesPolicyWhenOnlyHostlessSiblingsLeft(t *testing.T) {
 	cidrs := testCIDRs("allowlist", "ns-a", "1.2.3.4/32")
 	route := testRoute("svc-a", "ns-a", "svc-a.example.com")
-	route.Annotations["ipam.adevinta.com/allowlist-group"] = "allowlist"
+	route.Annotations["ipam.runetes.dev/allowlist-group"] = "allowlist"
 	gw := testGateway("my-gw", "gw-ns")
 
 	k8sClient := fake.NewClientBuilder().WithScheme(istioL7Scheme).
@@ -648,10 +648,10 @@ func TestIsOrphaned_RouteWithoutHostnames(t *testing.T) {
 	targets := w.policyTargetsForRoute(route)
 	require.Len(t, targets, 1)
 	ap := existingPolicy(targets[0].name, istioApiSecurityV1.AuthorizationPolicy_ALLOW, map[string]string{
-		"app.kubernetes.io/managed-by":      "ingress-allowlisting-controller",
-		"ipam.adevinta.com/owner-kind":      "HTTPRoute",
-		"ipam.adevinta.com/owner-namespace": "ns-a",
-		"ipam.adevinta.com/owner-name":      "svc-a",
+		"app.kubernetes.io/managed-by":     "ingress-allowlisting-controller",
+		"ipam.runetes.dev/owner-kind":      "HTTPRoute",
+		"ipam.runetes.dev/owner-namespace": "ns-a",
+		"ipam.runetes.dev/owner-name":      "svc-a",
 	})
 	ap.Namespace = targets[0].namespace
 	require.False(t, w.IsOrphaned(ap, []gatewayApiv1.HTTPRoute{*route}), "precondition: route with hostnames owns its AP")

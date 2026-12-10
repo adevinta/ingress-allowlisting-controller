@@ -41,9 +41,9 @@ import (
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	log "github.com/adevinta/go-log-toolkit"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -80,7 +80,7 @@ func main() {
 	flag.StringVar(&leaderElectionNamespace, "leader-election-namespace", "",
 		"Namespace of the leader election lease. Defaults to the controller's own namespace when it runs in a cluster.")
 	flag.StringVar(&as, "as", "", "The user to impersonate to run this controller")
-	flag.StringVar(&annotationPrefix, "annotation-prefix", "ipam.adevinta.com", "Prefix of the allowlist annotations the controller reads: <prefix>/allowlist-group and <prefix>/cluster-allowlist-group.")
+	flag.StringVar(&annotationPrefix, "annotation-prefix", "ipam.runetes.dev", "Prefix of the allowlist annotations the controller reads: <prefix>/allowlist-group and <prefix>/cluster-allowlist-group.")
 	flagGroup("CIDRs / ClusterCIDRs", func() {
 		flag.BoolVar(&httpHeadersEnabled, "http-headers-enabled", false, "Enable reading Secrets and ConfigMaps as HTTP header sources for CIDR URL fetches. Disabling removes secret/configmap access entirely and skips reactive re-reconciliation on their changes.")
 		flag.StringVar(&secretLabelSelector, "secret-label-selector", "", "Label selector of the Secrets and ConfigMaps the controller caches and may read as HTTP header sources; others can't be read. Defaults to '<annotation-prefix>/cidr-header-source=true'. Only used with --http-headers-enabled.")
@@ -307,9 +307,9 @@ func warnIfNoDestination(f rbacFeatures) {
 }
 
 // leaderElectionID is the name of the Lease the replicas compete for with --enable-leader-election.
-// It must be a valid object name: the scaffolded "c72663fe.github.com/adevinta/..." contained '/',
+// It must be a valid object name: the scaffolded "c72663fe.<module path>" contained '/',
 // which client-go refuses, so no replica could ever take the lease and none reconciled.
-const leaderElectionID = "c72663fe.ipam.adevinta.com"
+const leaderElectionID = "c72663fe.ipam.runetes.dev"
 
 // inClusterNamespaceFile holds the pod's namespace (the ServiceAccount token mount).
 var inClusterNamespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
@@ -351,10 +351,10 @@ func watched(group string, resources ...string) []writers.Permission {
 // lacks one stops the controller at startup with a clear message instead of failing later (caches
 // that never sync, forbidden writes).
 func requiredPermissions(f rbacFeatures, l4Writers writers.L4WriterRegistry, l7Writers writers.L7WriterRegistry) []writers.Permission {
-	perms := watched("ipam.adevinta.com", "cidrs", "clustercidrs")
+	perms := watched("ipam.runetes.dev", "cidrs", "clustercidrs")
 	perms = append(perms,
-		writers.Permission{Group: "ipam.adevinta.com", Resource: "cidrs", Subresource: "status", Verb: "update"},
-		writers.Permission{Group: "ipam.adevinta.com", Resource: "clustercidrs", Subresource: "status", Verb: "update"},
+		writers.Permission{Group: "ipam.runetes.dev", Resource: "cidrs", Subresource: "status", Verb: "update"},
+		writers.Permission{Group: "ipam.runetes.dev", Resource: "clustercidrs", Subresource: "status", Verb: "update"},
 	)
 	// Events for missing CIDRs objects, written by the resolver's event recorder (no reads).
 	perms = append(perms, writers.Permissions("events.k8s.io", "events", "create", "patch")...)

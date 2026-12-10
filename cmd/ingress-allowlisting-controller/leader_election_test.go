@@ -13,7 +13,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 	restclient "k8s.io/client-go/rest"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers/writers"
 )
 
 // TestLeaderElectionPermissionsAreNamespaced verifies that the lease and leader election Events are
@@ -110,5 +110,5 @@ func TestLeaderElectionIDIsAValidLeaseName(t *testing.T) {
 	assert.Empty(t, validation.IsDNS1123Subdomain(leaderElectionID), "the API server refuses the Lease")
 
 	// The old ID, to show what the test catches.
-	assert.NotEmpty(t, restclient.IsValidPathSegmentName("c72663fe.github.com/adevinta/ingress-allowlisting-controller"))
+	assert.NotEmpty(t, restclient.IsValidPathSegmentName("c72663fe.github.com/runetes/ingress-allowlisting-controller"))
 }

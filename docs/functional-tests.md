@@ -28,7 +28,7 @@ Target cluster
   ...
 Controller
   ingress-allowlisting/ingress-allowlisting-controller  ✔ available
-  annotation prefix: ipam.adevinta.com
+  annotation prefix: ipam.runetes.dev
 
 Would create namespaces iac-functional-3de74c-a and iac-functional-3de74c-b (labels iac-functional=true, iac-functional-run=3de74c), deleted at the end unless KEEP=1
 
@@ -135,7 +135,7 @@ objects alone, as they are annotated under the other prefix.
 ```bash
 # A: the Deployment in the cluster
 make functional CONFIRM=<context> IAC_CONTROLLER=ingress-allowlisting/ingress-allowlisting-controller \
-  IAC_ANNOTATION_PREFIX=ipam.adevinta.com
+  IAC_ANNOTATION_PREFIX=ipam.runetes.dev
 
 # B: a second instance, e.g. run on your laptop with go run and another prefix
 make functional CONFIRM=<context> \

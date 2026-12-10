@@ -13,8 +13,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/util"
 
 	istioApiSecurityV1 "istio.io/api/security/v1"
 	istioApiTypeV1beta1 "istio.io/api/type/v1beta1"

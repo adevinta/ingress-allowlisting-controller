@@ -18,8 +18,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // failOnEvents fails the test on any Event read or write through the client: Events must only
@@ -62,8 +62,8 @@ func TestGetCidrsFromObjectRecordsEventForMissingGroup(t *testing.T) {
 	cidrResolver := resolvers.CidrResolver{Client: k8sClient, AnnotationPrefix: resolvers.DefaultPrefix, Recorder: recorder}
 	ingress := &netv1.Ingress{
 		ObjectMeta: v1.ObjectMeta{Name: "myingress", Namespace: "mynamespace", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group":         "localnet,missing",
-			"ipam.adevinta.com/cluster-allowlist-group": "missing-cluster",
+			"ipam.runetes.dev/allowlist-group":         "localnet,missing",
+			"ipam.runetes.dev/cluster-allowlist-group": "missing-cluster",
 		}},
 	}
 
@@ -101,7 +101,7 @@ func TestRepeatedMissingGroupIsOneEvent(t *testing.T) {
 	}
 	policy := &netv1.NetworkPolicy{
 		ObjectMeta: v1.ObjectMeta{Name: "mypolicy", Namespace: "mynamespace", UID: "policy-uid", Annotations: map[string]string{
-			"ipam.adevinta.com/allowlist-group": "missing",
+			"ipam.runetes.dev/allowlist-group": "missing",
 		}},
 	}
 	for i := 1; i <= 20; i++ {

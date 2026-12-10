@@ -10,7 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 var prefix = resolvers.DefaultPrefix

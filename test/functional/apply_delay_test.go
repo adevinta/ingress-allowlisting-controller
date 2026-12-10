@@ -19,8 +19,8 @@ import (
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers"
 )
 
 // TestApplyDelay checks --cidr-source-apply-delay against a real cluster, with a feed that
@@ -132,7 +132,7 @@ func buildApplyDelayPlan(ctx context.Context, c client.Client, cluster clusterTa
 			p.blockers = append(p.blockers, fmt.Sprintf("controller %s runs in the cluster: scale it to 0 first (it would reconcile the test's CIDRs object too, whatever its annotation prefix)", info.Location))
 		}
 	}
-	for _, crd := range []string{"cidrs.ipam.adevinta.com", "clustercidrs.ipam.adevinta.com"} {
+	for _, crd := range []string{"cidrs.ipam.runetes.dev", "clustercidrs.ipam.runetes.dev"} {
 		if missing, err := crdStatusFieldsMissing(ctx, c, crd, "pending", "sourceHash"); err != nil {
 			p.blockers = append(p.blockers, err.Error())
 		} else if len(missing) > 0 {

@@ -14,7 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
 )
 
 func resetGroupMetrics(t *testing.T) {
@@ -35,8 +35,8 @@ func TestMissingCIDRsMetricCountsPerObject(t *testing.T) {
 	c := fake.NewClientBuilder().WithScheme(cacheMetricsTestScheme).WithObjects(existing).Build()
 	resolver := CidrResolver{Client: c, AnnotationPrefix: DefaultPrefix}
 	ingress := &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "ns", Annotations: map[string]string{
-		"ipam.adevinta.com/allowlist-group":         "localnet,missing-a,missing-b,missing-a",
-		"ipam.adevinta.com/cluster-allowlist-group": "missing-c",
+		"ipam.runetes.dev/allowlist-group":         "localnet,missing-a,missing-b,missing-a",
+		"ipam.runetes.dev/cluster-allowlist-group": "missing-c",
 	}}}
 
 	_, err := resolver.GetCidrsFromObject(context.Background(), ingress)
@@ -64,7 +64,7 @@ func TestMissingCIDRsMetricCountsEveryGroup(t *testing.T) {
 		names = append(names, fmt.Sprintf("missing-%03d", i))
 	}
 	ingress := &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: "app", Namespace: "ns", Annotations: map[string]string{
-		"ipam.adevinta.com/allowlist-group": strings.Join(names, ","),
+		"ipam.runetes.dev/allowlist-group": strings.Join(names, ","),
 	}}}
 
 	_, err := resolver.GetCidrsFromObject(context.Background(), ingress)

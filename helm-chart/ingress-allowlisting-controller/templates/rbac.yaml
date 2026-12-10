@@ -9,10 +9,10 @@ metadata:
 # keeps both in line).
 rules:
 # It reads CIDRs and ClusterCIDRs and writes only their status.
-- apiGroups: ["ipam.adevinta.com"]
+- apiGroups: ["ipam.runetes.dev"]
   resources: ["cidrs", "clustercidrs"]
   verbs: ["get", "list", "watch"]
-- apiGroups: ["ipam.adevinta.com"]
+- apiGroups: ["ipam.runetes.dev"]
   resources: ["cidrs/status", "clustercidrs/status"]
   verbs: ["update"]
 {{- if .Values.ingress.enabled }}
@@ -77,7 +77,7 @@ metadata:
     rbac.authorization.k8s.io/aggregate-to-admin: "true"
     rbac.authorization.k8s.io/aggregate-to-edit: "true"
 rules:
-- apiGroups: ["ipam.adevinta.com"]
+- apiGroups: ["ipam.runetes.dev"]
   resources: ["cidrs"]
   verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
 ---
@@ -89,7 +89,7 @@ metadata:
   labels:
     rbac.authorization.k8s.io/aggregate-to-view: "true"
 rules:
-- apiGroups: ["ipam.adevinta.com"]
+- apiGroups: ["ipam.runetes.dev"]
   resources: ["cidrs", "cidrs/status"]
   verbs: ["get", "list", "watch"]
 ---
@@ -102,7 +102,7 @@ kind: ClusterRole
 metadata:
   name: {{ .Release.Name }}-clustercidrs-viewer
 rules:
-- apiGroups: ["ipam.adevinta.com"]
+- apiGroups: ["ipam.runetes.dev"]
   resources: ["clustercidrs", "clustercidrs/status"]
   verbs: ["get", "list", "watch"]
 ---

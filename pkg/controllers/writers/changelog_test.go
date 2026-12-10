@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // infoLines captures the info log lines written while f runs.
@@ -37,7 +37,7 @@ func TestWritersLogOnlyRealChanges(t *testing.T) {
 	ctx := context.Background()
 	gw := testL4Gateway("my-gateway", "mynamespace")
 	c := fake.NewClientBuilder().WithScheme(istioL4Scheme).WithObjects(gw).Build()
-	w := NewIstioL4Writer(c, "ingress-allowlisting-controller", "ipam.adevinta.com")
+	w := NewIstioL4Writer(c, "ingress-allowlisting-controller", "ipam.runetes.dev")
 
 	lines := infoLines(t, func() { require.NoError(t, w.Apply(ctx, istioL4Scheme, gw, []string{"10.0.0.0/8"})) })
 	require.Len(t, lines, 1)

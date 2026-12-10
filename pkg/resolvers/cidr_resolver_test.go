@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
+	ipamv1alpha1 "github.com/runetes/ingress-allowlisting-controller/pkg/apis/ipam.runetes.dev/v1alpha1"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/controllers"
+	"github.com/runetes/ingress-allowlisting-controller/pkg/resolvers"
 	"github.com/stretchr/testify/assert"
 	netv1 "k8s.io/api/networking/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -75,7 +75,7 @@ func TestGetCidrsFromObject(t *testing.T) {
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(cidrs1, cidrs2).Build()
 	ingress := &netv1.Ingress{
-		ObjectMeta: v1.ObjectMeta{Name: "myingress", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet, dnslocal"}},
+		ObjectMeta: v1.ObjectMeta{Name: "myingress", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet, dnslocal"}},
 	}
 	expected := []string{"1.1.1.1/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "8.8.8.8/32"}
 
@@ -98,7 +98,7 @@ func TestGetCidrsFromObjectNotFound(t *testing.T) {
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(cidrs1, cidrs2).Build()
 	ingress := &netv1.Ingress{
-		ObjectMeta: v1.ObjectMeta{Name: "myingress", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "bad"}},
+		ObjectMeta: v1.ObjectMeta{Name: "myingress", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "bad"}},
 	}
 	expected := []string{"127.0.0.2/32"}
 
@@ -121,7 +121,7 @@ func TestGetCidrsFromObjectWithCidrsAndClusterCidrs(t *testing.T) {
 	}
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(cidrs1, cidrs2).Build()
 	ingress := &netv1.Ingress{
-		ObjectMeta: v1.ObjectMeta{Name: "myingress", Namespace: "mynamespace", Annotations: map[string]string{"ipam.adevinta.com/allowlist-group": "localnet", "ipam.adevinta.com/cluster-allowlist-group": "dnslocal"}},
+		ObjectMeta: v1.ObjectMeta{Name: "myingress", Namespace: "mynamespace", Annotations: map[string]string{"ipam.runetes.dev/allowlist-group": "localnet", "ipam.runetes.dev/cluster-allowlist-group": "dnslocal"}},
 	}
 	expected := []string{"1.1.1.1/32", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "8.8.8.8/32"}
 
@@ -140,7 +140,7 @@ func TestGetCidrsFromObjectNotFoundFallsBackToDenyAll(t *testing.T) {
 	defaultScheme, err := controllers.Scheme()
 	assert.NoError(t, err)
 
-	for _, annotation := range []string{"ipam.adevinta.com/allowlist-group", "ipam.adevinta.com/cluster-allowlist-group"} {
+	for _, annotation := range []string{"ipam.runetes.dev/allowlist-group", "ipam.runetes.dev/cluster-allowlist-group"} {
 		t.Run(annotation, func(t *testing.T) {
 			k8sClient := fake.NewClientBuilder().WithScheme(defaultScheme).Build()
 			ingress := &netv1.Ingress{
