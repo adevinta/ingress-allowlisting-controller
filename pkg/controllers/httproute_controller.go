@@ -127,6 +127,8 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	// mergeRefused are the mergeable writers whose merged policy couldn't be written (one with that
 	// name isn't ours): the route keeps its own policies there, see below.
 	mergeRefused := map[string]bool{}
+	// overlaps are the Gateways whose policies are checked for overlapping paths at the end.
+	var overlaps []overlapCheck
 
 	for _, ref := range parentRefs {
 		gatewayNS := httproute.Namespace
@@ -181,6 +183,9 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, err); err != nil {
 				return ctrl.Result{}, err
 			}
+			if or, ok := writer.(writers.OverlapReporter); ok && err == nil {
+				overlaps = append(overlaps, overlapCheck{reporter: or, writer: writer, gateway: gateway})
+			}
 			continue
 		}
 
@@ -213,12 +218,22 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			}
 		}
 
+		// The rules written below, for the overlap check: the cache may not have them yet.
+		check := overlapCheck{writer: writer, gateway: gateway, replaceMine: true}
+		check.reporter, _ = writer.(writers.OverlapReporter)
+		addRules := func(paths []string) {
+			if check.reporter != nil && len(allowedIps) > 0 && len(hostnames) > 0 {
+				check.fresh = append(check.fresh, check.reporter.RulesFor("", allowedIps, hostnames, paths)...)
+			}
+		}
+
 		switch granularity {
 		case "host":
 			// One policy per route, host-matched, no path restriction.
 			if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
 				return ctrl.Result{}, err
 			}
+			addRules(nil)
 			log.Debugf("policy (host) created/updated for HTTPRoute %s → gateway %s/%s", httproute.GetName(), gateway.Namespace, gateway.Name)
 		default:
 			// granularity=rule (default): one policy per HTTPRoute rule.
@@ -226,6 +241,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, paths)); err != nil {
 					return ctrl.Result{}, err
 				}
+				addRules(paths)
 				log.Debugf("policy (rule) created/updated for HTTPRoute %s rule %d → gateway %s/%s", httproute.GetName(), ruleIdx, gateway.Namespace, gateway.Name)
 			}
 			// Fallback: HTTPRoute with no rules — single policy, no path restriction.
@@ -233,10 +249,14 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
 					return ctrl.Result{}, err
 				}
+				addRules(nil)
 				log.Debugf("policy (rule/fallback) created/updated for HTTPRoute %s → gateway %s/%s", httproute.GetName(), gateway.Namespace, gateway.Name)
 			}
 		}
 		invokedWriters[controllerName] = struct{}{}
+		if check.reporter != nil {
+			overlaps = append(overlaps, check)
+		}
 	}
 
 	// A route in a merge group is in the merged policies now: its own policies, from before it
@@ -298,6 +318,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		}
 	}
 
+	r.warnOverlaps(ctx, &httproute, mergeKey, overlaps)
 	return ctrl.Result{}, nil
 }
 

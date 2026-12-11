@@ -52,6 +52,11 @@ load balancer, before the HTTPRoutes' policies, and block what the routes allow.
 > [AWS: preserving client IP for IP-based filtering](security.md#aws-preserving-client-ip-for-ip-based-filtering-istio),
 > including how to check it.
 
+> **Istio ORs ALLOW policies.** A request is allowed when it matches any ALLOW policy on the
+> Gateway, whatever route serves it: a policy can only add access, never narrow another one. This
+> is behind the warnings below (Gateway vs HTTPRoute, shared hostnames, overlapping paths). See
+> [Istio ALLOW-OR semantics](security.md#istio-allow-or-semantics).
+
 ## Gateway → Istio AuthorizationPolicy (L4)
 
 The controller creates one `AuthorizationPolicy` per annotated Gateway, targeting the gateway
@@ -186,6 +191,54 @@ By default one AP is created per HTTPRoute rule (per path set). Use the
 |---|---|---|
 | absent / `rule` | one per rule | hosts + paths from that rule |
 | `host` | one per route | hosts only, no path restriction |
+
+### Overlapping paths on one host
+
+Gateway API sends a request to one route: the most specific match (longest path prefix, then
+exact hostname over wildcard, and so on). Istio's policies don't follow that routing: with the
+[ALLOW-OR semantics](security.md#istio-allow-or-semantics), a request is allowed when **any**
+ALLOW policy on the Gateway matches it. So when two routes on the same host have
+nested paths, the broader route's policy also matches the paths of the narrower one:
+
+| HTTPRoute | Path | Allowlist | Policy matches |
+|---|---|---|---|
+| `site` | `PathPrefix /` | everyone | `/*`, so `/admin` too |
+| `admin` | `PathPrefix /admin` | office | `/admin`, `/admin/*` |
+
+Every client allowed on `site` also reaches the `admin` backend: the `admin` allowlist restricts
+nothing. The same happens with `PathPrefix /api` and `/api/admin`, with `granularity: host` on the
+broader route (its policy has no paths at all), with a wildcard hostname next to an exact one
+(`*.example.com` and `shop.example.com`), and between the rules of a merged policy. Traefik is not
+affected: its Middleware runs on the route Traefik picked.
+
+The controller doesn't change the policies for this. They can't follow Gateway API routing
+fully, as routes also match on methods, headers and query parameters, which a policy can't
+express. Instead, when it writes the policies of a route, it compares them with the other ALLOW
+policies it manages on the same Gateway. If one opens the route's paths to addresses outside its
+allowlist, or the route opens another route's paths, it logs a warning and records a Warning Event
+`OverlappingAllowPolicies` on the route:
+
+```
+paths /admin,/admin/* on shop.example.com (gateway ns/gw) of this route are also open to CIDRs
+outside its allowlist, by AuthorizationPolicy ns/gw-site-1a2b3c4d. Istio allows a request when any
+ALLOW policy matches, whatever route serves it: ...
+```
+
+No warning when every address of the broader policy is also in the narrower allowlist. The check
+uses the controller's cache and runs when a route reconciles: a route reconciled before the other
+one existed is warned at its next reconcile. Policies the controller doesn't manage (your own
+ALLOW policies) are not checked.
+
+What to do instead:
+
+- **A hostname per audience**: `shop.example.com` for everyone, `admin.shop.example.com` for the
+  office. Each policy then matches only its own host.
+- **Don't allowlist the broader route**, if it is meant for everyone anyway: without its policy,
+  only the narrower one is left. Note that once a Gateway has any ALLOW policy, Istio denies the
+  requests no ALLOW policy matches, so the broader route's paths are then closed to everyone
+  outside the narrower allowlist.
+- **The same allowlist on both routes**, or one for the broader route whose CIDRs are all inside
+  the narrower route's: then the overlap adds no one.
 
 ### Merge mode
 
