@@ -7,8 +7,8 @@ import (
 	"io"
 	"time"
 
+	"cel.dev/cel-go/interpreter"
 	log "github.com/adevinta/go-log-toolkit"
-	"github.com/google/cel-go/interpreter"
 )
 
 // Guardrails for EXTERNAL (HTTP-fetched) CIDR sources.
