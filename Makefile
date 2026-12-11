@@ -67,6 +67,12 @@ lint:
 	$(GOLANGCI_LINT) run --timeout 10m ./...
 	$(GOLANGCI_LINT) run --timeout 10m --build-tags functional ./test/functional/
 
+# Check for known vulnerabilities our code calls, the same version as the CI. Uses the local Go: it
+# must be the Dockerfile's version to see what the CI sees.
+GOVULNCHECK = go run golang.org/x/vuln/cmd/govulncheck@v1.9.0
+vulncheck:
+	$(GOVULNCHECK) ./...
+
 # Generate code
 generate: controller-gen
 	$(CONTROLLER_GEN) object:headerFile="${PWD}/hack/boilerplate.go.txt" paths="./..."
@@ -111,4 +117,4 @@ functional-clean:
 controller-gen:
 	go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.16.4
 
-.PHONY: all test manager run install uninstall manifests verify-manifests fmt vet lint generate docker-build docker-push controller-gen functional functional-restart functional-apply-delay functional-clean
+.PHONY: all test manager run install uninstall manifests verify-manifests fmt vet lint vulncheck generate docker-build docker-push controller-gen functional functional-restart functional-apply-delay functional-clean

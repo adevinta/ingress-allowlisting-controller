@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -242,6 +243,91 @@ func TestCELCostLimit(t *testing.T) {
 		_, err := applyProcessorWithCostLimit(yamlOf(), ipamv1alpha1.Processing{CEL: `data.filter(c, c.startsWith("10.1."))`}, 100)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cost limit")
+	})
+}
+
+// TestCELListConcatenationIsCharged verifies that the cost limit sees the concatenation of lists.
+// cel-go charges 1 for a + b whatever the sizes, so a list doubled 30 times cost a few hundred and
+// had 2^30 entries: the evaluation and the reading of its result ran without any limit.
+func TestCELListConcatenationIsCharged(t *testing.T) {
+	doubled := strings.Repeat(`.map(a, a + a)`, 30) + `[0]`
+
+	for name, tc := range map[string]struct{ body, cel string }{
+		// data is a list here, so the type checker knows that a + a is one of lists.
+		"lists the type checker knows": {`["192.0.2.1"]`, `[data]` + doubled},
+		// data is a map here, so data.ips can be anything: a + a is only known to be one of lists
+		// when it runs.
+		"lists of a dynamic type": {`{"ips": ["192.0.2.1"]}`, `[data.ips]` + doubled},
+	} {
+		t.Run("a list doubled at each step is aborted by the cost limit: "+name, func(t *testing.T) {
+			start := time.Now()
+			_, err := applyProcessorWithCostLimit(strings.NewReader(tc.body), ipamv1alpha1.Processing{CEL: tc.cel}, defaultCELCostLimit)
+			require.Error(t, err)
+			assert.Equal(t, "failed to evaluate CEL expression: cost limit exceeded", err.Error())
+			// Running it to completion would take minutes and gigabytes; the race detector slows CEL
+			// down 5-10x.
+			bound := 3 * time.Second
+			if raceEnabled {
+				bound = 30 * time.Second
+			}
+			assert.Less(t, time.Since(start), bound, "must be aborted early, not run to completion")
+		})
+	}
+
+	// Two lists of 50 entries each.
+	var lists strings.Builder
+	for _, key := range []string{"a", "b"} {
+		fmt.Fprintf(&lists, "%s:\n", key)
+		for i := 0; i < 50; i++ {
+			fmt.Fprintf(&lists, "- 10.%d.0.0/16\n", i)
+		}
+	}
+
+	t.Run("a concatenation costs the size of the smaller list", func(t *testing.T) {
+		// Without the lists' sizes this costs less than 10.
+		_, err := applyProcessorWithCostLimit(strings.NewReader(lists.String()), ipamv1alpha1.Processing{CEL: `data.a + data.b`}, 30)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cost limit")
+	})
+
+	t.Run("concatenating the lists of a response stays within the default limit", func(t *testing.T) {
+		got, err := applyProcessorWithCostLimit(strings.NewReader(lists.String()), ipamv1alpha1.Processing{CEL: `data.a + data.b + data.a`}, defaultCELCostLimit)
+		require.NoError(t, err)
+		assert.Len(t, got, 150)
+		assert.Equal(t, "10.0.0.0/16", got[0])
+		assert.Equal(t, "10.49.0.0/16", got[149])
+	})
+}
+
+// TestCELEvalDuration verifies that an evaluation the cost limit does not stop is stopped by its
+// deadline (see maxCELEvalDuration).
+func TestCELEvalDuration(t *testing.T) {
+	var feed strings.Builder
+	for i := 0; i < 3000; i++ {
+		fmt.Fprintf(&feed, "- 10.%d.%d.0/24\n", i/256, i%256)
+	}
+
+	t.Run("an evaluation that runs too long is stopped", func(t *testing.T) {
+		start := time.Now()
+		// O(n^3) over 3000 entries would be ~27 billion operations, and no cost limit stops it here.
+		_, err := applyProcessorWithCELLimits(strings.NewReader(feed.String()), ipamv1alpha1.Processing{
+			CEL: `data.map(a, data.map(b, data.map(c, a + b + c)))[0][0]`,
+		}, math.MaxUint64, 100*time.Millisecond)
+		require.Error(t, err)
+		assert.Equal(t, "failed to evaluate CEL expression: it did not finish in 100ms", err.Error())
+		bound := 3 * time.Second
+		if raceEnabled {
+			bound = 30 * time.Second
+		}
+		assert.Less(t, time.Since(start), bound, "must be stopped at the deadline, not run to completion")
+	})
+
+	t.Run("an evaluation that finishes in time is not affected", func(t *testing.T) {
+		got, err := applyProcessorWithCELLimits(strings.NewReader(feed.String()), ipamv1alpha1.Processing{
+			CEL: `data.filter(c, c.startsWith("10.1."))`,
+		}, defaultCELCostLimit, maxCELEvalDuration)
+		require.NoError(t, err)
+		assert.Len(t, got, 256)
 	})
 }
 
