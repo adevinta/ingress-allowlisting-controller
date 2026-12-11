@@ -6,13 +6,16 @@ package controllers
 
 import (
 	"bufio"
+	"context"
 	"encoding/csv"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/google/cel-go/cel"
+	"github.com/google/cel-go/common/operators"
 	"github.com/google/cel-go/common/types"
 	"github.com/google/cel-go/common/types/ref"
 	"github.com/google/cel-go/common/types/traits"
@@ -35,7 +38,70 @@ const (
 	// multiply the results: the product of their term counts. A union selects each of its terms, so
 	// repeating one ([0,0,0]) returns the same value several times, and chained unions multiply.
 	maxJSONPathUnionFanout = 8
+
+	// maxCELEvalDuration is how long one CEL evaluation may run. The cost limit is what stops an
+	// expensive expression; this is behind it, for the work the cost does not show. A list made by
+	// concatenation (a + b) is a view on its two operands, and cel-go computes its size, and so
+	// every index into it, by walking all the lists it is made of, for a cost of 1. listConcatCost
+	// bounds how many those are, but a loop that reads such a list again and again still runs far
+	// longer than what it costs. It is the default fetch timeout: an expression holds the reconcile
+	// worker no longer than a slow source can.
+	maxCELEvalDuration = 30 * time.Second
+
+	// celInterruptCheckFrequency is how many iterations of a comprehension (map, filter, all, ...)
+	// run between two looks at that deadline. Only a comprehension can run long.
+	celInterruptCheckFrequency = 10
 )
+
+// listConcatCost charges the concatenation of two lists (a + b) the size of the smaller one, where
+// cel-go charges 1 whatever their sizes: it returns a view on both and copies nothing. So
+// [data].map(a, a + a).map(a, a + a)...[0] doubles a list at each step, and 40 steps cost a few
+// hundred for a list of 2^40 entries. Building it already never ends (each + asks both operands
+// for their size, which walks every list they are made of), and reading the result into
+// status.cidrs takes all the memory there is.
+//
+// Charged like this, a concatenation pays for everything it adds to its larger operand, so no list
+// holds more entries than the evaluation has cost so far plus the longest list it started from (one
+// of the response, or one a macro built and paid for entry by entry). The cost limit then bounds
+// the result and the lists a + has to walk. The append of one entry that map and filter do for each
+// entry of their result costs 1, as before.
+type listConcatCost struct{}
+
+// CallCost implements interpreter.ActualCostEstimator. It returns nil for every call that is not a
+// list concatenation, which leaves the call to cel-go's own estimate. The call is recognised by
+// the function and the values, not by its overload: data is dynamically typed, so the type checker
+// often can't tell that a + is one of lists.
+func (listConcatCost) CallCost(function, _ string, args []ref.Val, result ref.Val) *uint64 {
+	if function != operators.Add || len(args) != 2 {
+		return nil
+	}
+	if _, isList := result.(traits.Lister); !isList {
+		return nil
+	}
+	left, ok := celListSize(args[0])
+	if !ok {
+		return nil
+	}
+	right, ok := celListSize(args[1])
+	if !ok {
+		return nil
+	}
+	cost := max(min(left, right), 1)
+	return &cost
+}
+
+// celListSize returns the number of entries of a CEL list, and false for any other value.
+func celListSize(val ref.Val) (uint64, bool) {
+	lister, isList := val.(traits.Lister)
+	if !isList {
+		return 0, false
+	}
+	size, ok := lister.Size().(types.Int)
+	if !ok || size < 0 {
+		return 0, false
+	}
+	return uint64(size), true
+}
 
 // documentNestedDeeperThan reports whether a decoded document nests maps and lists more than
 // limit levels deep. It walks with an explicit stack and stops at the first value over the limit,
@@ -160,6 +226,12 @@ func applyProcessor(reader io.Reader, processing ipamv1alpha1.Processing) ([]str
 
 // applyProcessorWithCostLimit is applyProcessor with an explicit cap on the cost of a CEL evaluation.
 func applyProcessorWithCostLimit(reader io.Reader, processing ipamv1alpha1.Processing, celCostLimit uint64) ([]string, error) {
+	return applyProcessorWithCELLimits(reader, processing, celCostLimit, maxCELEvalDuration)
+}
+
+// applyProcessorWithCELLimits is applyProcessorWithCostLimit with an explicit cap on the duration
+// of a CEL evaluation too (see maxCELEvalDuration).
+func applyProcessorWithCELLimits(reader io.Reader, processing ipamv1alpha1.Processing, celCostLimit uint64, celTimeout time.Duration) ([]string, error) {
 	// Default to YAML format if not specified (backward compatibility)
 	format := processing.Format
 	if format == "" {
@@ -172,7 +244,7 @@ func applyProcessorWithCostLimit(reader io.Reader, processing ipamv1alpha1.Proce
 		return processCSV(reader, processing)
 	// Handle YAML format (existing logic)
 	case ipamv1alpha1.YAML:
-		return processYAMLFormat(reader, processing, celCostLimit)
+		return processYAMLFormat(reader, processing, celCostLimit, celTimeout)
 	default:
 		return nil, fmt.Errorf("unsupported format: %s", format)
 	}
@@ -209,7 +281,7 @@ func processCSV(reader io.Reader, processing ipamv1alpha1.Processing) ([]string,
 }
 
 // processYAMLFormat handles YAML processing with optional CEL expression or JSONPath
-func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, celCostLimit uint64) ([]string, error) {
+func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, celCostLimit uint64, celTimeout time.Duration) ([]string, error) {
 	var data interface{}
 	err := yaml.NewDecoder(reader).Decode(&data)
 	if err != nil {
@@ -247,18 +319,30 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, cel
 			return nil, fmt.Errorf("failed to compile CEL expression: %w", issues.Err())
 		}
 
-		// Create the program
-		prg, err := env.Program(ast, cel.CostLimit(celCostLimit))
+		// Create the program. The cost limit counts list concatenations by their size (see
+		// listConcatCost), and the comprehensions look at the deadline of the evaluation.
+		prg, err := env.Program(ast,
+			cel.CostLimit(celCostLimit),
+			cel.CostTracking(listConcatCost{}),
+			cel.InterruptCheckFrequency(celInterruptCheckFrequency),
+		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create CEL program: %w", err)
 		}
 
-		// Evaluate the expression
-		out, _, err := prg.Eval(map[string]interface{}{
+		// Evaluate the expression, for no longer than celTimeout
+		ctx, cancel := context.WithTimeout(context.Background(), celTimeout)
+		defer cancel()
+		out, _, err := prg.ContextEval(ctx, map[string]interface{}{
 			"data": celData,
 		})
 		if err != nil {
-			return nil, &celEvalError{cause: err}
+			evalErr := &celEvalError{cause: err}
+			if ctx.Err() != nil && !evalErr.costLimitExceeded() {
+				// Nothing of the response is in this, and the author needs to know what happened.
+				return nil, fmt.Errorf("failed to evaluate CEL expression: it did not finish in %s", celTimeout)
+			}
+			return nil, evalErr
 		}
 
 		// Convert CEL result to list of strings
