@@ -395,6 +395,11 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 		log.DefaultLogger.WithContext(logCtx).WithFields(logFields).
 			Warnf("ignored %d entries from the CIDR source that are not CIDRs or IP addresses", dropped)
 	}
+	// The size cap bounds bytes, not entries: a status the API server refuses would fail every
+	// update of the object. Failing here keeps the last-known-good status, like the other limits.
+	if err := checkEntryCount(cidrValues, opts.MaxEntries); err != nil {
+		return nil, 0, err
+	}
 
 	// Breadth guard against human mistakes. We trust the source itself (AWS,
 	// Akamai, ...), so this is not an attacker defence — a tailor-made /32 from a

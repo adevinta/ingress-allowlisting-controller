@@ -9,6 +9,8 @@ import (
 
 	"cel.dev/cel-go/interpreter"
 	log "github.com/adevinta/go-log-toolkit"
+
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
 )
 
 // Guardrails for EXTERNAL (HTTP-fetched) CIDR sources.
@@ -50,6 +52,14 @@ const (
 	// this leaves ~7x headroom. An adversarial nested comprehension is aborted after well under a
 	// second; at 10x this value the same expression ran for ~8s before being stopped.
 	defaultCELCostLimit uint64 = 1_000_000
+
+	// defaultMaxEntries caps the distinct CIDRs one remote source may give. The size cap bounds
+	// bytes, not entries: 1 MB of "- a.b.c.d" lines is ~100k CIDRs, and a status that large is
+	// refused by the API server (~1.5 MiB per object), so every update of the object would fail.
+	// The largest real feed, the whole AWS ip-ranges.json, has ~18,000 (IPv4 and IPv6), and with
+	// --cidr-source-apply-delay status.pending can hold as many again: 25,000 keeps both under
+	// ~1.25 MB.
+	defaultMaxEntries = 25_000
 )
 
 // CIDRSourceOptions configures the guardrails applied to CIDRs fetched from a remote source
@@ -68,6 +78,8 @@ type CIDRSourceOptions struct {
 	MaxResponseBytes int64
 	// CELCostLimit caps the estimated cost of one CEL evaluation.
 	CELCostLimit uint64
+	// MaxEntries caps the distinct CIDRs of one fetch; more fail it.
+	MaxEntries int
 	// RetryInterval is how soon a failed fetch is retried. An object whose spec.requeueAfter is
 	// shorter is retried at that interval instead.
 	RetryInterval time.Duration
@@ -96,6 +108,7 @@ func DefaultCIDRSourceOptions() CIDRSourceOptions {
 		FetchTimeout:     defaultFetchTimeout,
 		MaxResponseBytes: defaultMaxResponseBytes,
 		CELCostLimit:     defaultCELCostLimit,
+		MaxEntries:       defaultMaxEntries,
 		RetryInterval:    defaultRetryInterval,
 	}
 }
@@ -117,6 +130,9 @@ func (o CIDRSourceOptions) withDefaults() CIDRSourceOptions {
 	}
 	if o.CELCostLimit == 0 {
 		o.CELCostLimit = d.CELCostLimit
+	}
+	if o.MaxEntries == 0 {
+		o.MaxEntries = d.MaxEntries
 	}
 	if o.RetryInterval == 0 {
 		o.RetryInterval = d.RetryInterval
@@ -143,6 +159,9 @@ func (o CIDRSourceOptions) Validate() error {
 	if o.CELCostLimit == 0 {
 		errs = append(errs, errors.New("cel-cost-limit must be positive, got 0"))
 	}
+	if o.MaxEntries <= 0 {
+		errs = append(errs, fmt.Errorf("max-entries must be positive, got %d", o.MaxEntries))
+	}
 	if o.RetryInterval <= 0 {
 		errs = append(errs, fmt.Errorf("retry-interval must be positive, got %s", o.RetryInterval))
 	}
@@ -156,6 +175,20 @@ func (o CIDRSourceOptions) Validate() error {
 }
 
 var errResponseTooLarge = errors.New("response body too large")
+
+var errTooManyEntries = errors.New("too many CIDRs")
+
+// checkEntryCount fails a fetch that gives more distinct CIDRs than the limit. cidrs are already
+// normalized, so "1.2.3.4" and "1.2.3.4/32" count once.
+func checkEntryCount(cidrs []string, limit int) error {
+	if len(cidrs) <= limit {
+		return nil
+	}
+	if n := len(util.DedupSorted(cidrs)); n > limit {
+		return fmt.Errorf("%w: the source gives %d, more than %d. Use a CEL expression that selects fewer, or ask the cluster admin", errTooManyEntries, n, limit)
+	}
+	return nil
+}
 
 // cappedBody reads from an HTTP response body but fails once more than limit bytes are seen.
 //
@@ -221,6 +254,8 @@ func fetchLimitTripped(fetchCtx context.Context, err error, opts CIDRSourceOptio
 	switch {
 	case errors.Is(err, errResponseTooLarge):
 		return "max-response-bytes", opts.MaxResponseBytes, true
+	case errors.Is(err, errTooManyEntries):
+		return "max-entries", opts.MaxEntries, true
 	case errors.As(err, &overBudget):
 		return "processing-memory", overBudget.budget, true
 	case errors.As(err, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded:
@@ -240,6 +275,7 @@ func (o CIDRSourceOptions) LogEffective() {
 		"fetchTimeout":             o.FetchTimeout.String(),
 		"maxResponseBytes":         o.MaxResponseBytes,
 		"celCostLimit":             o.CELCostLimit,
+		"maxEntries":               o.MaxEntries,
 		"retryInterval":            o.RetryInterval.String(),
 		"applyDelay":               o.ApplyDelay.String(),
 		"allowlist":                o.Allowlist,

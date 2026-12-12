@@ -202,6 +202,7 @@ status and the reason is reported in its `UpToDate` condition.
 | Fetch timeout | 30 s | Connecting, response headers and reading the body. It does **not** interrupt the processing of a response that is already read: that is bounded by the limits below |
 | Response size | 5 MiB | Bytes read from the response body |
 | CEL cost | 1,000,000 | Estimated cost (roughly: operations) of one CEL evaluation |
+| Entries | 25,000 | Distinct CIDRs one source may give, after dropping what isn't a CIDR or IP |
 | Processing memory | 30x the cap, or half the free memory | How much the heap may grow while a response is decoded. See below. Not a flag |
 | Nesting depth | 32 levels | How deeply the decoded response (JSON or YAML) may nest maps and lists. A constant, not a flag |
 | JSONPath expression | one `..`, unions up to 8 | What a `jsonPath` expression may multiply: recursive descent (`..`) at most once, and its unions (`[a,b]`) together at most 8 results per match. Constants, not flags |
@@ -230,6 +231,15 @@ Key properties:
   the results by more than 8. The condition says which; it names the expression, which is the
   author's own text, never the response. One `..` still works, e.g. `{..ip_prefix}`. For anything
   else, use `cel`: it has the cost limit. The depth limit applies to CEL too.
+- **The entry limit protects the status.** The size cap bounds bytes, not entries: 1 MB of
+  `- a.b.c.d` lines is about 100,000 CIDRs. The API server refuses an object larger than about
+  1.5 MiB, so a status that large would fail every update, and the consumers (Ingress annotations,
+  NetworkPolicies, AuthorizationPolicies) would get an equally large list. The largest real feed,
+  the whole AWS `ip-ranges.json` without a filter, has about 18,000 CIDRs (IPv4 and IPv6); with
+  the [apply delay](#delaying-new-cidrs-from-a-source) `status.pending` can hold as many again,
+  and 25,000 keeps both under about 1.25 MB. Select what you need with `cel` rather than raising
+  the limit. An Ingress fails much earlier: all its annotations together may be at most 256 KiB,
+  roughly 13,000 to 15,000 IPv4 CIDRs in `whitelist-source-range`, fewer for IPv6.
 - **The cost limit measures CPU, not memory.** Memory is bounded by the response size cap, which
   limits the data an expression can work on.
 - **Memory: a real feed needs about 15x its size, a hostile body 100x.** The AWS feed (2.6 MiB)
@@ -432,7 +442,7 @@ Notes:
 
 ### Configuring the guardrails
 
-The breadth guard, the three resource limits, the retry interval and the apply delay are set with the `--cidr-source-*` flags listed
+The breadth guard, the resource limits, the retry interval and the apply delay are set with the `--cidr-source-*` flags listed
 under [Controller flags](#controller-flags), or in the Helm chart under `cidrSource`:
 
 ```yaml
@@ -442,6 +452,7 @@ cidrSource:
   fetchTimeout: 30s
   maxResponseBytes: 5242880      # raise resources.limits.memory with it (~25-30x)
   celCostLimit: 1000000
+  maxEntries: 25000
   retryInterval: 5m
   applyDelay: 0s                 # see "Delaying new CIDRs from a source"
   allowlist: []                  # see "Restricting where sources can be fetched from"
@@ -453,15 +464,15 @@ Every key is optional; an unset key keeps the default. Things to know:
 - **They apply only to remote sources.** Inline `spec.cidrs` is never checked, and they do not
   affect how Ingress, Service, NetworkPolicy or Gateway objects consume the result.
 - **Invalid values stop the controller at startup.** A mask outside 1–32 (IPv4) or 1–128 (IPv6),
-  a zero/negative timeout, size, cost limit or retry interval, a negative apply delay, or an allowlist entry that is not `scheme://host[:port]`
+  a zero/negative timeout, size, cost limit, entry limit or retry interval, a negative apply delay, or an allowlist entry that is not `scheme://host[:port]`
   (a wildcard, a path, credentials, another scheme) is rejected with a message naming the problem.
   Zero is *not* a way to switch a protection off, and it is not silently replaced by the default.
   The apply delay is the exception: it is off by default, and `0` keeps it off.
 - **The effective values are logged at startup** as one `remote CIDR source guardrails` line with a field per setting (`minMaskIPv4`, `fetchTimeout`, `allowlist`, …).
-- **A tripped limit is logged.** When the timeout, size cap or CEL cost limit rejects a fetch, the
+- **A tripped limit is logged.** When the timeout, size cap, CEL cost limit or entry limit rejects a fetch, the
   controller logs `…; rejecting external CIDR source: limit exceeded, keeping last-known-good
   allowlist` (preceded by the underlying error) with the fields `cidrs`, `namespace`, `uri`, `limit` (`fetch-timeout`,
-  `max-response-bytes`, `processing-memory` or `cel-cost-limit`) and `configured` (the value that was exceeded). The
+  `max-response-bytes`, `processing-memory`, `cel-cost-limit` or `max-entries`) and `configured` (the value that was exceeded). The
   reason is also written to the object's `UpToDate` condition.
 - **A CEL expression that fails on a response is logged.** The condition only says that it failed
   (see [Remote sources](#remote-sources)); the controller logs a warning `the CEL expression
@@ -488,6 +499,7 @@ Every key is optional; an unset key keeps the default. Things to know:
 | `--cidr-source-fetch-timeout` | `30s` | Maximum time for fetching one remote source: connect, response headers and reading the body. Processing the response is bounded by the CEL cost limit and the checks on nesting depth and JSONPath, not by this timeout. See [Resource limits](#resource-limits-on-remote-sources). |
 | `--cidr-source-max-response-bytes` | `5242880` | Maximum size of a remote source response body (5 MiB). A larger body fails the fetch; it is never truncated. Decoding may use up to 30x this in memory (see [Resource limits](#resource-limits-on-remote-sources)). |
 | `--cidr-source-cel-cost-limit` | `1000000` | Maximum estimated cost of one CEL expression evaluated on a remote source. |
+| `--cidr-source-max-entries` | `25000` | Maximum number of distinct CIDRs one remote source may give. More fail the fetch, and the last-known-good list is kept. See [Resource limits](#resource-limits-on-remote-sources). |
 | `--cidr-source-retry-interval` | `5m` | How soon a failed remote fetch is retried. An object with a shorter `spec.requeueAfter` is retried at that interval instead. See [Retrying a failed fetch](#retrying-a-failed-fetch). |
 | `--cidr-source-apply-delay` | `0` *(off)* | How long a CIDR new to a remote source waits in `status.pending` before it is used, e.g. `24h`. Only additions from the source's response wait: CIDRs the source removes are taken out right away, and `spec.cidrs`, the first list of a new object, and a source changed in the spec (`uri`, `cel`, `jsonPath`, `format`) are used right away. See [Delaying new CIDRs from a source](#delaying-new-cidrs-from-a-source). |
 | `--cidr-source-allowlist` | *(empty: any host)* | Origin a remote CIDR source may be fetched from, as `scheme://host[:port]`; a bare `host[:port]` means https. Repeat the flag or comma-separate to allow several. See [Restricting where sources can be fetched from](#restricting-where-sources-can-be-fetched-from). |
