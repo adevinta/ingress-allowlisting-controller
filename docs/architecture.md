@@ -22,7 +22,7 @@ Writers are registered in a registry keyed by `GatewayClass.spec.controllerName`
 |---|---|---|---|
 | `IstioL4Writer` | `L4PolicyWriter` | `security.istio.io/v1 AuthorizationPolicy` (TargetRef → Gateway) | Istio |
 | `IstioL7Writer` | `L7PolicyWriter` + `MergeableL7PolicyWriter` | `security.istio.io/v1 AuthorizationPolicy` (TargetRef → Gateway, per HTTPRoute) | Istio |
-| `TraefikL7Writer` | `L7PolicyWriter` + `GatewayCIDRsMerger` | `traefik.io/v1alpha1 Middleware` (IPAllowList) + patches `HTTPRoute.spec.rules[].filters` | Traefik |
+| `TraefikL7Writer` | `L7PolicyWriter` | `traefik.io/v1alpha1 Middleware` (IPAllowList) + patches `HTTPRoute.spec.rules[].filters` | Traefik |
 
 ### Removing the allowlist annotation
 
@@ -71,7 +71,6 @@ The reconciler (`HTTPRouteAllowlistingReconciler`, `GatewayAllowlistingReconcile
 | Interface | Purpose |
 |---|---|
 | `MergeableL7PolicyWriter` | Merge multiple HTTPRoutes sharing a gateway into one policy (Istio only) |
-| `GatewayCIDRsMerger` | Merge parent Gateway CIDRs into each child HTTPRoute's policy instead of writing a separate gateway-level policy (Traefik) |
 | `PathTranslator` | Control how HTTPRoute path matches are translated before being passed to `Apply` |
 
 ---
@@ -83,7 +82,7 @@ The reconciler (`HTTPRouteAllowlistingReconciler`, `GatewayAllowlistingReconcile
 | Controller | `GatewayClass.controllerName` | Creates | Granularity | Implemented |
 |---|---|---|---|---|
 | Istio | `istio.io/gateway-controller` | `AuthorizationPolicy` (TargetRef → Gateway) | Gateway | ✅ |
-| Traefik | `traefik.io/gateway-controller` | Merged into child HTTPRoute Middlewares (software) | HTTPRoute | ✅ via `GatewayCIDRsMerger` |
+| Traefik | `traefik.io/gateway-controller` | — (annotate the HTTPRoutes; an annotated Gateway gets a Warning Event `AllowlistNotApplied`) | — | ➖ not supported |
 | Envoy Gateway | `gateway.envoyproxy.io/gatewayclass-controller` | `SecurityPolicy` (TargetRef → Gateway) | Gateway | 🔲 TODO |
 | Cilium | `io.cilium/gateway-controller` | — (pod-selector based, not Gateway API aware) | — | ➖ N/A |
 

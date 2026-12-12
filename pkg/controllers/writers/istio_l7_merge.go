@@ -72,8 +72,10 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 		// A sibling without hostnames would add a rule with no `to.hosts`, allowing its CIDRs on
 		// every host of the gateway. It's left out; the rest of the group still applies.
 		if len(sibling.Spec.Hostnames) == 0 {
-			log.DefaultLogger.WithContext(ctx).Warnf("HTTPRoute %s/%s has no hostnames: left out of merged AuthorizationPolicy %s/%s, it would allow its CIDRs on every host of the gateway",
-				sibling.Namespace, sibling.Name, gateway.Namespace, mergeKey)
+			msg := fmt.Sprintf("allowlist not applied: the route has no hostnames, left out of merged AuthorizationPolicy %s/%s (it would allow its CIDRs on every host of the gateway)",
+				gateway.Namespace, mergeKey)
+			log.DefaultLogger.WithContext(ctx).Warnf("HTTPRoute %s/%s: %s", sibling.Namespace, sibling.Name, msg)
+			w.cidrResolver.WarningEvent(sibling, AllowlistNotAppliedReason, "WritePolicy", msg)
 			skippedNoHostnames = true
 			continue
 		}

@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -64,12 +65,15 @@ func (r *GatewayAllowlistingReconciler) Reconcile(ctx context.Context, req ctrl.
 			}
 		}
 		log.Infof("GatewayClass %s not found, cleaned up gateway %s", gateway.Spec.GatewayClassName, gateway.Name)
+		notApplied(ctx, r.CidrResolver, "Gateway", &gateway, fmt.Sprintf("GatewayClass %s not found", gateway.Spec.GatewayClassName))
 		return ctrl.Result{}, nil
 	}
 
 	writer, ok := r.L4Writers[string(gwClass.Spec.ControllerName)]
 	if !ok {
-		log.Infof("no L4 writer registered for controller %s, skipping gateway %s", gwClass.Spec.ControllerName, gateway.Name)
+		notApplied(ctx, r.CidrResolver, "Gateway", &gateway, fmt.Sprintf(
+			"Gateway-level allowlisting is not supported for controller %s (GatewayClass %s); annotate its HTTPRoutes instead",
+			gwClass.Spec.ControllerName, gwClass.Name))
 		return ctrl.Result{}, nil
 	}
 

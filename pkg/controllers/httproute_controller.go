@@ -83,6 +83,9 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	log.Debugf("HTTPRoute %s being reconciled. Creating/updating writers...", httproute.GetName())
 
 	parentRefs := gateway.GatewayParentRefs(&httproute)
+	if len(parentRefs) == 0 {
+		notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, "the route has no Gateway parentRef")
+	}
 
 	mergeKey := httproute.Annotations[r.mergeAnnotation()]
 	if mergeKey != "" {
@@ -140,7 +143,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			if client.IgnoreNotFound(err) != nil {
 				return ctrl.Result{}, err
 			}
-			log.Infof("gateway %s/%s not found, skipping parentRef", gatewayNS, ref.Name)
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("gateway %s/%s not found", gatewayNS, ref.Name))
 			continue
 		}
 		gwClass := &gatewayApiv1.GatewayClass{}
@@ -148,12 +151,12 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			if client.IgnoreNotFound(err) != nil {
 				return ctrl.Result{}, err
 			}
-			log.Infof("GatewayClass %s not found, skipping parentRef", gateway.Spec.GatewayClassName)
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("GatewayClass %s of gateway %s/%s not found", gateway.Spec.GatewayClassName, gateway.Namespace, gateway.Name))
 			continue
 		}
 		writer, ok := r.L7Writers[string(gwClass.Spec.ControllerName)]
 		if !ok {
-			log.Infof("no L7 writer for controller %s, skipping", gwClass.Spec.ControllerName)
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("controller %s of gateway %s/%s is not supported", gwClass.Spec.ControllerName, gateway.Namespace, gateway.Name))
 			continue
 		}
 		controllerName := string(gwClass.Spec.ControllerName)
@@ -167,8 +170,8 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		}
 		allowed := refusal == ""
 		if !allowed {
-			log.Warnf("HTTPRoute %s/%s is not attached to gateway %s/%s, %s: no policy for it on this gateway",
-				httproute.Namespace, httproute.GetName(), gateway.Namespace, gateway.Name, refusal)
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("not attached to gateway %s/%s, %s: no policy for it on this gateway",
+				gateway.Namespace, gateway.Name, refusal))
 		}
 
 		// Mergeable writers (e.g. Istio) with a merge annotation share one AP across the group.

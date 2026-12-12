@@ -8,7 +8,7 @@ The output depends on which ingress controller is installed:
 | Gateway controller | Gateway annotation → | HTTPRoute annotation → |
 |---|---|---|
 | Istio (`istio.io/gateway-controller`) | `AuthorizationPolicy` (L4) | `AuthorizationPolicy` (L7) |
-| Traefik (`traefik.io/gateway-controller`) | _(not applicable)_ | `Middleware` (IPAllowList) |
+| Traefik (`traefik.io/gateway-controller`) | _(not supported, annotate the HTTPRoutes)_ | `Middleware` (IPAllowList) |
 
 **Auto-detection:** the controller checks at startup which CRDs are present (`AuthorizationPolicy`,
 `Middleware`) and registers only the relevant writers. No flags are needed; both can be active
@@ -37,6 +37,23 @@ Both accept a comma-separated list. Apply them to the `Gateway` or `HTTPRoute` o
 
 Removing the annotation deletes the AuthorizationPolicy or Middleware the controller created for
 the object, so its allowlist is lifted.
+
+**An annotated object that gets no allowlist** is told so with a Warning Event
+`AllowlistNotApplied` on the object, and a warning in the controller log:
+
+- a Gateway whose GatewayClass the controller has no Gateway-level writer for (every Traefik
+  Gateway: annotate its HTTPRoutes instead), or whose GatewayClass doesn't exist;
+- an HTTPRoute without a Gateway parentRef, or for a parentRef whose Gateway or GatewayClass
+  doesn't exist, whose controller isn't supported, or that doesn't accept the route
+  (`allowedRoutes`, listener hostnames);
+- an Istio HTTPRoute without `hostnames` (see below).
+
+```bash
+kubectl get events -A --field-selector reason=AllowlistNotApplied
+```
+
+Check them: unless another policy restricts the Gateway, such an object is served to every client
+whatever its annotation says.
 
 The Service the implementation creates for a Gateway inherits the Gateway's annotations (Istio),
 but `--service-support-enabled` leaves it alone: `loadBalancerSourceRanges` there would apply at the
@@ -136,8 +153,8 @@ controller startup.
 **`hostnames` is required.** An HTTPRoute without `hostnames` gets no AP, with or without
 paths, and an AP created for it earlier is deleted. Such an AP would have no `to.hosts`, and
 paths alone don't limit it to a host. It would allow the route's CIDRs on every host of the
-gateway, including hosts of other routes and namespaces. The controller logs a warning on each
-reconcile of such a route. In merge mode, the route is left out of the merged AP, and the rest
+gateway, including hosts of other routes and namespaces. The controller logs a warning and
+records a Warning Event `AllowlistNotApplied` on each reconcile of such a route. In merge mode, the route is left out of the merged AP, and the rest
 of the group still applies. If the route's AP was the only ALLOW policy on that gateway, removing
 it puts the gateway back to Istio's default, which allows all traffic.
 
@@ -154,8 +171,9 @@ listeners the parentRef targets (`sectionName`, `port`), the controller checks:
   the controller reads the route namespace's labels, with no watch, and keeps them for 10 minutes.
 
 A route the Gateway doesn't accept gets no AP or Middleware on that Gateway, and one written
-earlier is deleted. The controller logs a warning, and in merge mode the route is left out of the
-merged AP. Things to know:
+earlier is deleted. The controller logs a warning and records a Warning Event
+`AllowlistNotApplied` on the route, and in merge mode the route is left out of the merged AP.
+Things to know:
 
 - The check runs when the route reconciles: on a change to the route or its CIDRs, or the
   periodic resync. Changing a Gateway's `allowedRoutes` or a namespace's labels doesn't trigger

@@ -10,6 +10,12 @@ import (
 
 const IstioControllerName = "istio.io/gateway-controller"
 
+// AllowlistNotAppliedReason is the reason of the Warning Event on an object that has an allowlist
+// annotation but gets no policy or Middleware, e.g. a Gateway class the controller can't write
+// for. Without it, only the controller log would say so, and the object could be open to every
+// client while its owner thinks it is allowlisted.
+const AllowlistNotAppliedReason = "AllowlistNotApplied"
+
 // Permission represents a single Kubernetes RBAC permission required by a writer.
 type Permission struct {
 	Group       string

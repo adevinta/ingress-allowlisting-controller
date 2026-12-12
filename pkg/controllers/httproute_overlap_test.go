@@ -61,8 +61,9 @@ func reconcileOverlap(t *testing.T, routes []*gatewayApiv1.HTTPRoute) map[string
 }
 
 // TestReconcileHTTPRouteWarnsOverlappingPaths verifies the warning for the "public site +
-// restricted /admin" layout: Istio ORs the two ALLOW policies, so everyone reaches /admin. Both
-// routes are warned, whichever is reconciled first; the policies are written as before.
+// restricted /admin" layout: Istio ORs the two ALLOW policies, so everyone reaches /admin. The
+// route reconciled second is warned, as the first one's policy is in the cache by then; the first
+// is warned at its next reconcile (TestReconcileHTTPRouteWarnsTheBroadRouteToo).
 func TestReconcileHTTPRouteWarnsOverlappingPaths(t *testing.T) {
 	recorded := reconcileOverlap(t, []*gatewayApiv1.HTTPRoute{
 		overlapRoute("site", "/", "everyone", nil),
