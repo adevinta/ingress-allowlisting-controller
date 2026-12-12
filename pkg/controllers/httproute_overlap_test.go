@@ -2,8 +2,10 @@ package controllers
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -132,4 +134,50 @@ func TestReconcileHTTPRouteNoOverlapWarning(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReconcileHTTPRouteOverlapCheckIsCheap verifies the scanner's case: a route with 16 rules for
+// PathPrefix / (told apart by headers) and 10,000 inline CIDRs, the CRD maximum. Comparing every
+// pair of its rules CIDR by CIDR took minutes per reconcile, with the single HTTPRoute worker
+// held. The same rules are compared once, and the same CIDRs open nothing more.
+func TestReconcileHTTPRouteOverlapCheckIsCheap(t *testing.T) {
+	cidrs := make([]string, 10_000)
+	for i := range cidrs {
+		cidrs[i] = fmt.Sprintf("10.%d.%d.%d/32", i>>16&0xff, i>>8&0xff, i&0xff)
+	}
+	route := overlapRoute("many", "/", "many", nil)
+	for i := 1; i < 16; i++ {
+		rule := *route.Spec.Rules[0].DeepCopy()
+		rule.Matches[0].Headers = []gatewayApiv1.HTTPHeaderMatch{{Name: "x-variant", Value: fmt.Sprint(i)}}
+		route.Spec.Rules = append(route.Spec.Rules, rule)
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(
+		&ipamv1alpha1.CIDRs{ObjectMeta: v1.ObjectMeta{Name: "many", Namespace: "ns"}, Status: ipamv1alpha1.CIDRsStatus{CIDRs: cidrs}},
+		newIstioGatewayClass("istio"),
+		newTestGateway("gw", "ns", "istio"),
+		route,
+	).Build()
+	reconciler := newHTTPRouteReconciler(t, k8sClient, extendedScheme)
+
+	start := time.Now()
+	for range 2 { // the second reconcile also compares the policies of the first
+		_, err := reconciler.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKeyFromObject(route)})
+		require.NoError(t, err)
+	}
+	assert.Less(t, time.Since(start), 30*time.Second)
+	assert.Empty(t, recordedEvents(t, reconciler.CidrResolver))
+}
+
+// TestReconcileHTTPRouteOverlapBudget verifies that a check past its budget stops without a
+// warning and without failing the reconcile: it only warns, and must never hold the worker.
+func TestReconcileHTTPRouteOverlapBudget(t *testing.T) {
+	saved := overlapLookups
+	overlapLookups = 0
+	t.Cleanup(func() { overlapLookups = saved })
+
+	recorded := reconcileOverlap(t, []*gatewayApiv1.HTTPRoute{
+		overlapRoute("site", "/", "everyone", nil),
+		overlapRoute("admin", "/admin", "office", nil),
+	})
+	assert.Empty(t, recorded["admin"])
 }

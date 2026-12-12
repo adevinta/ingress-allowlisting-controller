@@ -1,6 +1,8 @@
 package writers
 
 import (
+	"context"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -73,33 +75,170 @@ func (w *IstioL7Writer) RulesFor(policy string, ips, hosts, paths []string) []Al
 
 // Bypasses reports whether broad lets clients reach what narrow restricts: broad matches requests
 // narrow matches (a host and a path of narrow), and lets in addresses that narrow doesn't: a CIDR
-// of broad that no CIDR of narrow contains.
+// of broad that no CIDR of narrow contains. It prepares both rules; to compare many rules, prepare
+// each once with PrepareRule and use PreparedRule.Bypasses.
 func Bypasses(broad, narrow AllowRule) bool {
-	if !slices.ContainsFunc(sampleHosts(narrow.Hosts), func(h string) bool { return matchesAny(broad.Hosts, h, hostMatches) }) {
-		return false
-	}
-	if !slices.ContainsFunc(samplePaths(narrow.Paths), func(p string) bool { return matchesAny(broad.Paths, p, pathMatches) }) {
-		return false
-	}
-	// The deny-all address lets no client in: a deny-all policy (no CIDRs found, or regex-only
-	// rules) opens nothing.
-	return slices.ContainsFunc(broad.CIDRs, func(c string) bool { return c != resolvers.DenyAllCIDR && !containedInAny(c, narrow.CIDRs) })
+	bypasses, _ := PrepareRule(broad).Bypasses(PrepareRule(narrow), nil)
+	return bypasses
 }
 
-// containedInAny reports whether every address of cidr is in one of cidrs. A value that is not a
-// CIDR or an IP is compared as written.
-func containedInAny(cidr string, cidrs []string) bool {
-	inner, err := parsePrefix(cidr)
-	if err != nil {
-		return slices.Contains(cidrs, cidr)
+// PreparedRule is an AllowRule with its CIDRs parsed once, so comparing it with many rules costs
+// lookups, not parses.
+type PreparedRule struct {
+	AllowRule
+	cidrs *cidrSet
+}
+
+// PrepareRule parses the CIDRs of rule.
+func PrepareRule(rule AllowRule) PreparedRule {
+	return PreparedRule{AllowRule: rule, cidrs: newCIDRSet(rule.CIDRs)}
+}
+
+// Key is the same for rules with the same policy, CIDRs, hosts and paths, which give the same
+// overlaps.
+func (r PreparedRule) Key() string {
+	return fmt.Sprintf("%s\x00%t\x00%s\x00%s\x00%s", r.Policy, r.Mine, r.cidrs.key, strings.Join(r.Hosts, ","), strings.Join(r.Paths, ","))
+}
+
+// OverlapBudget bounds the work of the overlap check: the check only warns, and must never hold
+// the reconcile worker. A nil budget is unlimited.
+type OverlapBudget struct {
+	ctx      context.Context
+	left     int
+	exceeded bool
+}
+
+// NewOverlapBudget allows lookups prefix lookups, and stops when ctx is done.
+func NewOverlapBudget(ctx context.Context, lookups int) *OverlapBudget {
+	return &OverlapBudget{ctx: ctx, left: lookups}
+}
+
+// Exceeded says the budget ran out, or the context is done: the results are incomplete.
+func (b *OverlapBudget) Exceeded() bool {
+	return b != nil && b.exceeded
+}
+
+// spend takes n lookups from the budget, and reports whether they are allowed.
+func (b *OverlapBudget) spend(n int) bool {
+	if b == nil {
+		return true
 	}
-	return slices.ContainsFunc(cidrs, func(c string) bool {
-		outer, err := parsePrefix(c)
-		if err != nil {
-			return c == cidr
+	if b.exceeded {
+		return false
+	}
+	b.left -= n
+	if b.left < 0 || b.ctx.Err() != nil {
+		b.exceeded = true
+	}
+	return !b.exceeded
+}
+
+// Bypasses is Bypasses for prepared rules. It returns false, false when budget ran out before an
+// answer.
+func (r PreparedRule) Bypasses(narrow PreparedRule, budget *OverlapBudget) (bypasses, ok bool) {
+	if !slices.ContainsFunc(sampleHosts(narrow.Hosts), func(h string) bool { return matchesAny(r.Hosts, h, hostMatches) }) {
+		return false, true
+	}
+	if !slices.ContainsFunc(samplePaths(narrow.Paths), func(p string) bool { return matchesAny(r.Paths, p, pathMatches) }) {
+		return false, true
+	}
+	// The same CIDRs open nothing more.
+	if r.cidrs.key == narrow.cidrs.key {
+		return false, true
+	}
+	// The deny-all address lets no client in: a deny-all policy (no CIDRs found, or regex-only
+	// rules) opens nothing. newCIDRSet leaves it out.
+	for _, raw := range r.cidrs.raw {
+		if !budget.spend(1) {
+			return false, false
 		}
-		return outer.Addr().Is4() == inner.Addr().Is4() && outer.Bits() <= inner.Bits() && outer.Contains(inner.Addr())
-	})
+		if _, found := narrow.cidrs.rawSet[raw]; !found {
+			return true, true
+		}
+	}
+	for _, p := range r.cidrs.prefixes {
+		lens := narrow.cidrs.lens6
+		if p.Addr().Is4() {
+			lens = narrow.cidrs.lens4
+		}
+		if !budget.spend(len(lens) + 1) {
+			return false, false
+		}
+		if !narrow.cidrs.contains(p, lens) {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+// cidrSet is a rule's CIDRs, parsed once. A CIDR is contained in the set when, masked to one of
+// the set's prefix lengths, it is in the set: at most 33 (IPv4) or 129 (IPv6) lookups, usually a
+// few, instead of a walk over every CIDR of the set.
+type cidrSet struct {
+	// key is the sorted values: equal keys are equal sets.
+	key string
+	// prefixes are the CIDRs and IPs, masked, without the deny-all address.
+	prefixes []netip.Prefix
+	index    map[netip.Prefix]struct{}
+	// lens4 and lens6 are the prefix lengths in index, per family.
+	lens4, lens6 []int
+	// raw are the values that are not a CIDR or an IP, compared as written.
+	raw    []string
+	rawSet map[string]struct{}
+}
+
+func newCIDRSet(cidrs []string) *cidrSet {
+	set := &cidrSet{index: map[netip.Prefix]struct{}{}, rawSet: map[string]struct{}{}}
+	seen4, seen6 := map[int]bool{}, map[int]bool{}
+	for _, c := range cidrs {
+		if c == resolvers.DenyAllCIDR {
+			continue
+		}
+		p, err := parsePrefix(c)
+		if err != nil {
+			if _, found := set.rawSet[c]; !found {
+				set.rawSet[c] = struct{}{}
+				set.raw = append(set.raw, c)
+			}
+			continue
+		}
+		if _, found := set.index[p]; found {
+			continue
+		}
+		set.index[p] = struct{}{}
+		set.prefixes = append(set.prefixes, p)
+		if p.Addr().Is4() {
+			if !seen4[p.Bits()] {
+				seen4[p.Bits()] = true
+				set.lens4 = append(set.lens4, p.Bits())
+			}
+		} else if !seen6[p.Bits()] {
+			seen6[p.Bits()] = true
+			set.lens6 = append(set.lens6, p.Bits())
+		}
+	}
+	keys := make([]string, 0, len(set.prefixes)+len(set.raw))
+	for _, p := range set.prefixes {
+		keys = append(keys, p.String())
+	}
+	keys = append(keys, set.raw...)
+	slices.Sort(keys)
+	set.key = strings.Join(keys, ",")
+	return set
+}
+
+// contains reports whether every address of p is in one CIDR of the set; lens are the set's
+// prefix lengths of p's family.
+func (s *cidrSet) contains(p netip.Prefix, lens []int) bool {
+	for _, bits := range lens {
+		if bits > p.Bits() {
+			continue
+		}
+		if _, found := s.index[netip.PrefixFrom(p.Addr(), bits).Masked()]; found {
+			return true
+		}
+	}
+	return false
 }
 
 // parsePrefix parses a CIDR or a bare IP (a host route), as remoteIpBlocks accepts both.
