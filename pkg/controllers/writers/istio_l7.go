@@ -2,6 +2,7 @@ package writers
 
 import (
 	"context"
+	"fmt"
 
 	log "github.com/adevinta/go-log-toolkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -67,8 +68,10 @@ func (w *IstioL7Writer) Apply(ctx context.Context, scheme *runtime.Scheme, route
 	crossNamespace := target.namespace != route.Namespace
 	if len(ips) == 0 || len(hosts) == 0 {
 		if len(hosts) == 0 {
-			log.DefaultLogger.WithContext(ctx).Warnf("HTTPRoute %s/%s has no hostnames: no AuthorizationPolicy for gateway %s/%s, it would allow its CIDRs on every host of the gateway",
-				route.Namespace, route.Name, gateway.Namespace, gateway.Name)
+			msg := fmt.Sprintf("allowlist not applied: the route has no hostnames, no AuthorizationPolicy for gateway %s/%s (it would allow its CIDRs on every host of the gateway)",
+				gateway.Namespace, gateway.Name)
+			log.DefaultLogger.WithContext(ctx).Warnf("HTTPRoute %s/%s: %s", route.Namespace, route.Name, msg)
+			w.cidrResolver.WarningEvent(route, AllowlistNotAppliedReason, "WritePolicy", msg)
 		}
 		policy := &istiosecurityv1.AuthorizationPolicy{}
 		policy.Name = target.name
@@ -238,9 +241,18 @@ func (w *IstioL7Writer) policyTargetsForRoute(route *gatewayApiv1.HTTPRoute) []p
 			targets = append(targets, target(nil))
 			continue
 		}
-		// granularity=rule (default): one AP per rule.
+		// granularity=rule (default): one AP per rule, none for a rule matching only by regex
+		// paths. When all rules are, one deny-all AP without paths (see RegexPathFilter).
+		regexOnly := 0
 		for _, rule := range route.Spec.Rules {
+			if _, only := regexPaths(rule.Matches); only {
+				regexOnly++
+				continue
+			}
 			targets = append(targets, target(w.TranslatePaths(rule.Matches)))
+		}
+		if regexOnly == len(route.Spec.Rules) {
+			targets = append(targets, target(nil))
 		}
 	}
 	return targets
@@ -285,7 +297,7 @@ func buildAuthorizationRules(allowedIPs, hostnames, paths []string) []*istioApiS
 // TranslatePaths implements PathTranslator for Istio AuthorizationPolicy path semantics.
 // PathPrefix /chaos → ["/chaos", "/chaos/*"] (exact + glob, covers /chaos and all sub-paths)
 // Exact /chaos     → ["/chaos"]              (passed through unchanged)
-// RegularExpression → skipped                (not supported by Istio AuthorizationPolicy)
+// RegularExpression → skipped                (not supported by Istio AuthorizationPolicy, see RegexPathFilter)
 func (w *IstioL7Writer) TranslatePaths(matches []gatewayApiv1.HTTPRouteMatch) []string {
 	var paths []string
 	for _, match := range matches {
