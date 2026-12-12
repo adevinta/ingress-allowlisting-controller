@@ -186,6 +186,37 @@ func TestResponseSizeCap(t *testing.T) {
 	})
 }
 
+// TestMaxEntries verifies that a source giving more distinct CIDRs than --cidr-source-max-entries
+// fails the fetch and keeps the last good list: the response size cap bounds bytes, not entries,
+// and a status the API server refuses would fail every update of the object.
+func TestMaxEntries(t *testing.T) {
+	var body strings.Builder
+	for i := 0; i < 5; i++ {
+		fmt.Fprintf(&body, "- 10.0.0.%d\n", i)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, body.String())
+	}))
+	defer server.Close()
+
+	t.Run("more entries than the limit are rejected", func(t *testing.T) {
+		cidrs := reconcileFromServer(t, server.URL, ipamv1alpha1.Processing{}, CIDRSourceOptions{MaxEntries: 4})
+		requireFailedKeepingLastGood(t, cidrs, "too many CIDRs: the source gives 5, more than 4")
+	})
+
+	t.Run("as many as the limit pass", func(t *testing.T) {
+		cidrs := reconcileFromServer(t, server.URL, ipamv1alpha1.Processing{}, CIDRSourceOptions{MaxEntries: 5})
+		assert.Len(t, cidrs.Status.CIDRs, 5)
+		assert.NotEqual(t, ipamv1alpha1.CIDRsStateUpdateFailed, cidrs.Status.State)
+	})
+}
+
+func TestCheckEntryCountCountsDistinctCIDRs(t *testing.T) {
+	// Normalized: a bare IP is its /32, so these are one CIDR given three times.
+	assert.NoError(t, checkEntryCount([]string{"10.0.0.1/32", "10.0.0.1/32", "10.0.0.1/32"}, 1))
+	assert.ErrorIs(t, checkEntryCount([]string{"10.0.0.1/32", "10.0.0.2/32"}, 1), errTooManyEntries)
+}
+
 func TestCELCostLimit(t *testing.T) {
 	// A feed of a few thousand prefixes, like a real provider list.
 	const entries = 3000
@@ -350,6 +381,8 @@ func TestCIDRSourceOptionsValidate(t *testing.T) {
 		{"max bytes zero", func(o *CIDRSourceOptions) { o.MaxResponseBytes = 0 }, "max-response-bytes"},
 		{"max bytes negative", func(o *CIDRSourceOptions) { o.MaxResponseBytes = -5 }, "max-response-bytes"},
 		{"cost limit zero", func(o *CIDRSourceOptions) { o.CELCostLimit = 0 }, "cel-cost-limit"},
+		{"max entries zero", func(o *CIDRSourceOptions) { o.MaxEntries = 0 }, "max-entries"},
+		{"max entries negative", func(o *CIDRSourceOptions) { o.MaxEntries = -1 }, "max-entries"},
 		{"retry interval zero", func(o *CIDRSourceOptions) { o.RetryInterval = 0 }, "retry-interval"},
 		{"retry interval negative", func(o *CIDRSourceOptions) { o.RetryInterval = -time.Minute }, "retry-interval"},
 	}
@@ -366,7 +399,7 @@ func TestCIDRSourceOptionsValidate(t *testing.T) {
 	t.Run("all problems are reported together", func(t *testing.T) {
 		err := CIDRSourceOptions{}.Validate()
 		require.Error(t, err)
-		for _, name := range []string{"min-mask-ipv4", "min-mask-ipv6", "fetch-timeout", "max-response-bytes", "cel-cost-limit", "retry-interval"} {
+		for _, name := range []string{"min-mask-ipv4", "min-mask-ipv6", "fetch-timeout", "max-response-bytes", "cel-cost-limit", "max-entries", "retry-interval"} {
 			assert.Contains(t, err.Error(), name)
 		}
 	})
@@ -390,6 +423,7 @@ func TestCIDRSourceOptionsDefaults(t *testing.T) {
 	assert.Equal(t, defaultMinMaskIPv6, got.MinMaskIPv6, "unset fields get the default")
 	assert.Equal(t, defaultMaxResponseBytes, got.MaxResponseBytes)
 	assert.Equal(t, defaultCELCostLimit, got.CELCostLimit)
+	assert.Equal(t, defaultMaxEntries, got.MaxEntries)
 	assert.Equal(t, defaultRetryInterval, got.RetryInterval)
 
 	// Documented defaults — changing them is a behaviour change for every deployment.
@@ -399,6 +433,7 @@ func TestCIDRSourceOptionsDefaults(t *testing.T) {
 	assert.Equal(t, 30*time.Second, d.FetchTimeout)
 	assert.Equal(t, int64(5<<20), d.MaxResponseBytes)
 	assert.Equal(t, uint64(1_000_000), d.CELCostLimit)
+	assert.Equal(t, 25_000, d.MaxEntries)
 	assert.Equal(t, 5*time.Minute, d.RetryInterval)
 }
 
@@ -452,6 +487,13 @@ func TestFetchLimitTripped(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, "max-response-bytes", limit)
 		assert.Equal(t, int64(5242880), configured)
+	})
+
+	t.Run("entry count", func(t *testing.T) {
+		limit, configured, ok := fetchLimitTripped(live, checkEntryCount([]string{"1.2.3.4/32", "1.2.3.5/32"}, 1), opts)
+		assert.True(t, ok)
+		assert.Equal(t, "max-entries", limit)
+		assert.Equal(t, 25_000, configured)
 	})
 
 	t.Run("timeout is read from the fetch context", func(t *testing.T) {

@@ -434,9 +434,11 @@ expression (recursive descent `..` at most once, bounded unions). A **memory gua
 the size cap can't: a 5 MiB body of tiny values (`[[],[],…]`) grows the heap by about 500 MiB, so
 the decoder stops when processing needs more than 30 times the cap, or half of the memory still
 free under `GOMEMLIMIT` (set by the chart from the container's limit), whichever is smaller. It
-works with a small memory limit too, and without a limit only the 30 times applies. When one is
-hit, the fetch fails, the object keeps its last-known-good status, and the reason is shown in the
-object's condition. The limits on the timeout, size and CEL cost are configurable with the
+works with a small memory limit too, and without a limit only the 30 times applies. An **entry
+limit of 25,000** distinct CIDRs per source covers what the size cap can't for the status: 1 MB
+of `/32`s is about 100,000 CIDRs, a status the API server refuses (about 1.5 MiB per object), so
+every update of the object would fail. When one is hit, the fetch fails, the object keeps its last-known-good status, and the reason is shown in the
+object's condition. The limits on the timeout, size, CEL cost and entries are configurable with the
 `--cidr-source-*` flags (Helm: `cidrSource`); see
 [CIDRs — Configuring the guardrails](cidrs.md#configuring-the-guardrails).
 

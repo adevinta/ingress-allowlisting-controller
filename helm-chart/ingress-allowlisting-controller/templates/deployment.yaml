@@ -103,6 +103,9 @@ spec:
 {{- with .celCostLimit }}
         - "--cidr-source-cel-cost-limit={{ . | int64 }}"
 {{- end }}
+{{- with .maxEntries }}
+        - "--cidr-source-max-entries={{ . | int }}"
+{{- end }}
 {{- with .retryInterval }}
         - "--cidr-source-retry-interval={{ . }}"
 {{- end }}

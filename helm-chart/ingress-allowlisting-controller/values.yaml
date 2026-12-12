@@ -118,6 +118,7 @@ cidrSource: {}
   # maxResponseBytes: 5242880     # 5 MiB; a larger body fails the fetch (never truncated).
   #                               # Needs ~25-30x in pod memory: raise resources.limits.memory with it
   # celCostLimit: 1000000         # max estimated cost of one CEL evaluation
+  # maxEntries: 25000             # max distinct CIDRs of one source; more fail the fetch
   # retryInterval: 5m             # how soon a failed fetch is retried (a shorter requeueAfter wins)
   # applyDelay: 0s                # off by default. E.g. 24h: a CIDR new to a source waits in
   #                               # status.pending for 24h before it is used, against a compromised
