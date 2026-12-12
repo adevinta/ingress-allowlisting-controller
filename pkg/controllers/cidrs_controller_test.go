@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -308,7 +307,7 @@ func TestCIDRsReconcileFromHTTP(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		assert.Equal(t, "Bearer my-token", r.Header.Get("Authentication"))
 		_, _ = w.Write([]byte(`["200.1.1.1/24", "10.0.0.1/24", "1.1.1.1", "10.0.0.1/24"]`))
@@ -362,7 +361,7 @@ func TestCIDRsReconcileFromGitHubBase64HTTPResponse(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-github-media-type", "github.v3; format=json")
 		w.WriteHeader(http.StatusOK)
 
@@ -411,7 +410,7 @@ func TestCIDRsReconcileFromGitHubNilEncodingHTTPResponse(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-github-media-type", "github.v3; format=json")
 		w.WriteHeader(http.StatusOK)
 
@@ -459,7 +458,7 @@ func TestCIDRsReconcileFromGitHubPlainTextHTTPResponse(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-github-media-type", "github.v3; format=json")
 		w.WriteHeader(http.StatusOK)
 
@@ -508,7 +507,7 @@ func TestCIDRsReconcileFromCSV(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("10.0.0.0/8,192.168.0.0/16,,8.8.8.0/24\n8.8.8.8/24\n#1.1.1.1/24"))
 	}))
@@ -549,7 +548,7 @@ func TestCIDRsReconcileFromLineSeparatedValues(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("200.1.1.1/24\r\n10.0.0.1/24\n\n#8.8.8.8/32\n 1.1.1.1/32 \n\n10.0.0.1/24\r\n\n"))
 	}))
@@ -590,7 +589,7 @@ func TestCIDRsReconcileFromCombinedSeparatedValues(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("200.1.1.1/24\r\n10.1.0.0/24,10.2.0.0/24\n\n#8.8.8.8/32\n1.1.1.1/32 \n\n10.3.0.0/24,10.2.0.0/24\r\n\n10.4.0.0/24"))
 	}))
@@ -632,7 +631,7 @@ func TestCIDRsReconcileFromCSVWithBOM(t *testing.T) {
 
 	// Akamai-style CSV: UTF-8 BOM at the start, trailing spaces, CRLF line endings.
 	// The BOM causes the first CIDR to be silently dropped without BOM stripping.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("\xef\xbb\xbf2.16.0.0/13  \r\n23.0.0.0/12  \r\n23.192.0.0/11  \r\n"))
 	}))
@@ -673,7 +672,7 @@ func TestCIDRsReconcileFromCombinedComplexSeparatedValues(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("Line,Network,Description\r\n1,10.0.0.0/8,Private RFC1918 Range\r\n2,192.168.0.0/16,Private RFC1918 Range\r\n3,8.8.8.0/24,Google DNS"))
 	}))
@@ -714,7 +713,7 @@ func TestCIDRsReconcileFromGitHubInvalidEncodingHTTPResponse(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-github-media-type", "github.v3; format=json")
 		w.WriteHeader(http.StatusOK)
 
@@ -803,7 +802,7 @@ func TestCIDRsReconcileFromHTTPWhenGetFails(t *testing.T) {
 	require.NoError(t, err)
 
 	// Mock HTTP server
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer server.Close()
@@ -855,7 +854,7 @@ func TestCIDRsReconcileFromHTTPDoesNotReadSecretsWhenHeadersDisabled(t *testing.
 	require.NoError(t, err)
 
 	headersReceived := http.Header{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		headersReceived = r.Header
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`["10.0.0.0/8"]`))
@@ -1232,7 +1231,7 @@ func TestCIDRsStateFollowsTheLastReconcile(t *testing.T) {
 	require.NoError(t, err)
 
 	failing := true
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if failing {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -1288,7 +1287,7 @@ func TestRequeueAfterMinimum(t *testing.T) {
 	scheme, err := Scheme()
 	require.NoError(t, err)
 	failing := false
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if failing {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -1358,7 +1357,7 @@ func TestCIDRsReconcileFromGitHubResponsesWithoutContent(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("x-github-media-type", "github.v3; format=json")
 				_, _ = w.Write([]byte(tc.body))
 			}))
@@ -1376,7 +1375,7 @@ func TestCIDRsReconcileFromGitHubResponsesWithoutContent(t *testing.T) {
 // TestGitHubResponseKeepsTheSizeCap verifies that a GitHub response, now read in one piece to look
 // for "content", is still refused when it exceeds the response size cap.
 func TestGitHubResponseKeepsTheSizeCap(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("x-github-media-type", "github.v3; format=json")
 		_, _ = w.Write([]byte(`{"hooks":["192.30.252.0/22","185.199.108.0/22","140.82.112.0/20"]}`))
 	}))
@@ -1391,7 +1390,7 @@ func TestGitHubResponseKeepsTheSizeCap(t *testing.T) {
 // IPs become host routes (/32, /128) and other values are counted as ignored. Before, CSV kept only
 // values that parsed as CIDRs, so a feed of bare IPs ended up empty, and nothing was counted.
 func TestCIDRsReconcileFromCSVWithBareIPs(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("10.0.0.0/8,192.0.2.7\n2001:db8::1, not-an-ip \n#1.1.1.1"))
 	}))
 	t.Cleanup(server.Close)

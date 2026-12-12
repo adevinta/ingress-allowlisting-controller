@@ -26,6 +26,10 @@ import (
 //     on the address actually being dialled, so DNS tricks and redirects cannot get around it.
 //     AllowPrivateDestinations switches it off for feeds that really are internal.
 //   - an optional allowlist of origins (scheme + host + port). Empty means any host is allowed.
+//   - https only, by default: the response becomes an IP allowlist, so anyone on the path of a
+//     plain http fetch could add their own addresses. AllowInsecureHTTP permits http sources for
+//     feeds that only exist that way; headersFrom values are never sent over http, and a redirect
+//     from https to http is always refused.
 //
 // Like the other guardrails these are defences for a trusted operator's deployment against a
 // mis-set or malicious `uri`; they do not make an untrusted feed trustworthy.
@@ -36,7 +40,44 @@ var (
 	errSourceNotAllowed = errors.New("source not in allowlist")
 	// errDestinationNotAllowed is returned when a connection would go to a non-public address.
 	errDestinationNotAllowed = errors.New("destination address not allowed")
+	// errInsecureSource is returned for a plain http source (or redirect) that is not allowed.
+	errInsecureSource = errors.New("plain http source not allowed")
 )
+
+// checkScheme refuses a source URL that isn't https, unless plain http is allowed and no
+// headersFrom values would be sent with it. Called before any Secret is read for the headers.
+func checkScheme(u *url.URL, allowInsecureHTTP, sendsHeaders bool) error {
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		if sendsHeaders {
+			return fmt.Errorf("%w: headersFrom values are never sent over plain http, use https", errInsecureSource)
+		}
+		if !allowInsecureHTTP {
+			return fmt.Errorf("%w: use https, or ask the cluster admin (--cidr-source-allow-insecure-http)", errInsecureSource)
+		}
+		return nil
+	}
+	return fmt.Errorf("the uri must start with https:// (got scheme %q)", u.Scheme)
+}
+
+// checkRedirectScheme refuses a redirect to plain http: always after an https hop (a downgrade,
+// which an on-path attacker can't cause otherwise), and else unless plain http is allowed.
+func checkRedirectScheme(target *url.URL, via []*http.Request, allowInsecureHTTP bool) error {
+	if strings.EqualFold(target.Scheme, "https") {
+		return nil
+	}
+	for _, hop := range via {
+		if strings.EqualFold(hop.URL.Scheme, "https") {
+			return fmt.Errorf("%w: redirect from https to %s", errInsecureSource, redactURL(target))
+		}
+	}
+	if !allowInsecureHTTP {
+		return fmt.Errorf("%w: redirect to %s, use https, or ask the cluster admin (--cidr-source-allow-insecure-http)", errInsecureSource, redactURL(target))
+	}
+	return nil
+}
 
 // allowedOrigin is one allowlist entry: an exact scheme, host and port. There are no wildcards and
 // no path/prefix matching — the host is compared after parsing, never as a string prefix.
@@ -254,6 +295,9 @@ func newSourceHTTPClient(opts CIDRSourceOptions, origins []allowedOrigin, refHea
 				WithField("from", redactURL(via[len(via)-1].URL)).
 				WithField("to", redactURL(req.URL)).
 				Debug("external CIDR source redirected")
+			if err := checkRedirectScheme(req.URL, via, opts.AllowInsecureHTTP); err != nil {
+				return err
+			}
 			if originOf(req.URL) != originOf(via[0].URL) {
 				for _, k := range refHeaders {
 					req.Header.Del(k)
@@ -271,6 +315,8 @@ func fetchPolicyDenied(err error) (guard string, ok bool) {
 		return "cidr-source-allowlist", true
 	case errors.Is(err, errDestinationNotAllowed):
 		return "private-destinations", true
+	case errors.Is(err, errInsecureSource):
+		return "insecure-http", true
 	}
 	return "", false
 }
@@ -298,6 +344,9 @@ func (o CIDRSourceOptions) warnIfPermissive() {
 	}
 	if o.AllowPrivateDestinations {
 		setupLog.Warn("--cidr-source-allow-private-destinations is set: remote CIDR sources may connect to loopback, link-local (cloud metadata), private and other internal addresses.")
+	}
+	if o.AllowInsecureHTTP {
+		setupLog.Warn("--cidr-source-allow-insecure-http is set: remote CIDR sources may be fetched over plain http, where anyone on the path can add their own addresses to the allowlist. Consider --cidr-source-apply-delay for them.")
 	}
 }
 

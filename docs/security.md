@@ -458,6 +458,12 @@ controlled separately:
   `scheme://host[:port]` origins, with exact host matching and no wildcards. **When it is empty,
   any public host is allowed**, and the controller logs a warning at startup. Set it to the feeds
   you actually use.
+- **https only (on by default).** The response becomes an IP allowlist, so over plain http anyone
+  on the path between the cluster and the feed could add their own addresses. An `http://` source
+  fails the fetch, a redirect from https to http is always refused, and `headersFrom` values
+  (from Secrets) are never sent over http. `--cidr-source-allow-insecure-http` allows http for
+  feeds that only exist that way; consider `--cidr-source-apply-delay` for them. See
+  [CIDRs — Restricting where sources can be fetched from](cidrs.md#restricting-where-sources-can-be-fetched-from).
 
 Without an allowlist, anyone who can create a `CIDRs` or `ClusterCIDRs` object can still make the
 controller request any public URL. Only the values in the response that are CIDRs or IP addresses

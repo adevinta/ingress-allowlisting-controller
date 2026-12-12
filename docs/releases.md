@@ -48,6 +48,15 @@ Find the labelled ones with
 `kubectl get authorizationpolicies,middlewares -A -l 'app.kubernetes.io/managed-by=ingress-allowlisting-controller,!<prefix>/owner-kind'`;
 a Gateway policy without labels is named after its Gateway and has it as owner.
 
+**Remote sources are https only** from the release after v0.4.10. A CIDRs or ClusterCIDRs object
+with an `http://` uri fails its fetch (it keeps its last list, and the `UpToDate` condition says
+why), and an `http://` entry in `--cidr-source-allowlist` stops the controller at startup. A bare
+host in the allowlist already meant https and keeps working. Before upgrading, look for http
+sources with
+`kubectl get cidrs,clustercidrs -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.location.uri}{"\n"}{end}' | grep ' http://'`,
+and move them to https, or set `--cidr-source-allow-insecure-http` (Helm:
+`cidrSource.allowInsecureHTTP: true`).
+
 ## Images
 
 `ghcr.io/adevinta/ingress-allowlisting-controller` has, for every built commit, `:<commit sha>`;

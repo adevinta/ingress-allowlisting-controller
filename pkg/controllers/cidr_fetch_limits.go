@@ -94,6 +94,9 @@ type CIDRSourceOptions struct {
 	// AllowPrivateDestinations permits connections to loopback, link-local (incl. cloud metadata),
 	// private and other non-public addresses. The zero value (false) keeps the guard ON.
 	AllowPrivateDestinations bool
+	// AllowInsecureHTTP permits plain http sources and http allowlist entries. The zero value
+	// (false) allows https only. See cidr_source_access.go.
+	AllowInsecureHTTP bool
 	// ClusterHeadersNamespace is the only namespace the headersFrom of a ClusterCIDRs may read
 	// Secrets and ConfigMaps from. Empty: a ClusterCIDRs can't use headersFrom. A CIDRs object
 	// always reads from its own namespace.
@@ -168,8 +171,16 @@ func (o CIDRSourceOptions) Validate() error {
 	if o.ApplyDelay < 0 {
 		errs = append(errs, fmt.Errorf("apply-delay must not be negative, got %s", o.ApplyDelay))
 	}
-	if _, err := parseAllowlist(o.Allowlist); err != nil {
+	origins, err := parseAllowlist(o.Allowlist)
+	if err != nil {
 		errs = append(errs, fmt.Errorf("allowlist: %w", err))
+	}
+	// An http entry can't match without it: refusing it here says so, instead of the entry
+	// silently allowing nothing.
+	for _, origin := range origins {
+		if origin.scheme == "http" && !o.AllowInsecureHTTP {
+			errs = append(errs, fmt.Errorf("allowlist: %s is plain http, which needs --cidr-source-allow-insecure-http (a bare host means https)", origin))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -280,6 +291,7 @@ func (o CIDRSourceOptions) LogEffective() {
 		"applyDelay":               o.ApplyDelay.String(),
 		"allowlist":                o.Allowlist,
 		"allowPrivateDestinations": o.AllowPrivateDestinations,
+		"allowInsecureHTTP":        o.AllowInsecureHTTP,
 		"clusterHeadersNamespace":  o.ClusterHeadersNamespace,
 	}).Info("remote CIDR source guardrails")
 	o.warnIfPermissive()

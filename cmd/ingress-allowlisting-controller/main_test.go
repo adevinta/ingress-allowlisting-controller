@@ -79,7 +79,7 @@ func installAllowlistingController(ctx context.Context, t *testing.T, k8sClient 
 
 func startMain(t *testing.T, as string) {
 	t.Helper()
-	os.Args = []string{"ingress-allowlisting-controller", "--as", as, "--ingress-support-enabled", "--cidr-source-allow-private-destinations"} // the remote-CIDRs test serves from 127.0.0.1
+	os.Args = []string{"ingress-allowlisting-controller", "--as", as, "--ingress-support-enabled", "--cidr-source-allow-private-destinations", "--cidr-source-allow-insecure-http"} // the remote-CIDRs test serves plain http from 127.0.0.1
 	go func() {
 		main()
 	}()

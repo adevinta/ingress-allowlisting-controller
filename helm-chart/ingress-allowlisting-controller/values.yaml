@@ -126,9 +126,12 @@ cidrSource: {}
   #
   # Where a source may be fetched from. Both are about the SSRF exposure of `location.uri`:
   # allowlist:                      # origins a source may be fetched from, scheme://host[:port]
-  #   - https://ip-ranges.amazonaws.com   # bare "host" means https; list http:// separately if needed
+  #   - https://ip-ranges.amazonaws.com   # bare "host" means https; http:// needs allowInsecureHTTP
   #   - https://api.github.com            # exact host match: no wildcards, no path/prefix matching
   #                                       # empty (default) = ANY host allowed; the controller logs a warning
   # allowPrivateDestinations: false # default false: connections to loopback, link-local (cloud
   #                                 # metadata), private and CGNAT addresses are refused. Set true
   #                                 # only for feeds that are really internal.
+  # allowInsecureHTTP: false        # default false: only https sources are fetched. Plain http lets
+  #                                 # anyone on the path add addresses to the allowlist. headersFrom
+  #                                 # is never sent over http; https-to-http redirects are refused.

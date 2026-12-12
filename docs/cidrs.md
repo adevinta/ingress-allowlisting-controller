@@ -363,7 +363,8 @@ There is no way to approve a pending CIDR early: to use one at once, add it to `
 
 `location.uri` is supplied by whoever creates the `CIDRs` object, but the request is made from the
 controller pod, which can reach things that user cannot: cluster-internal services, the node's
-cloud metadata endpoint, the kubelet. Two independent controls narrow where a fetch may go.
+cloud metadata endpoint, the kubelet. Three independent controls narrow where and how a fetch may
+go.
 
 **1. Destination guard — on by default.** A connection is refused if the address it resolves to is
 not a public one: loopback, private (RFC 1918 and IPv6 unique-local), link-local (which includes
@@ -396,7 +397,6 @@ fetched. When the list is empty, any host is allowed and the controller logs a w
 
 ```
 --cidr-source-allowlist=https://ip-ranges.amazonaws.com
---cidr-source-allowlist=http://ip-ranges.amazonaws.com
 --cidr-source-allowlist=api.github.com,https://feeds.example.org:8443
 ```
 
@@ -411,8 +411,9 @@ cidrSource:
 How entries are matched:
 
 - **An entry is `scheme://host[:port]`.** A bare `host[:port]` means `https`. The scheme is part of
-  the entry, so allowing both `https` and `http` for a host takes two entries. The port defaults
-  to 443 for `https` and 80 for `http`.
+  the entry, and an `http://` entry needs `--cidr-source-allow-insecure-http` (see 3 below):
+  without it, the controller refuses to start. The port defaults to 443 for `https` and 80 for
+  `http`.
 - **Exact match on the parsed host.** The URL is parsed and its host compared; nothing is matched
   as a string prefix. `https://ip-ranges.amazonaws.com.evil.com/`, `https://evil.com/?u=…`, and
   `https://ip-ranges.amazonaws.com@evil.com/` are all refused for an entry of
@@ -423,12 +424,27 @@ How entries are matched:
 - **Every redirect hop is checked** against the list, and a chain is stopped after 10 redirects.
 - **A refused source is never contacted,** and its `headersFrom` Secrets are not read.
 
+**3. https only — on by default.** A source is fetched over `https` only. The response becomes an
+IP allowlist, so over plain `http` anyone on the path between the cluster and the feed could add
+their own addresses (each up to the [breadth limit](#breadth-limit-on-remote-sources)). So:
+
+- **An `http://` uri fails the fetch,** before anything is sent. A uri without a scheme, or with
+  another one, fails too: it must start with `https://`.
+- **A redirect from `https` to `http` is always refused,** even with the flag below.
+- **`headersFrom` values are never sent over `http`,** even with the flag below: such a source
+  fails the fetch, and its Secrets are not read.
+
+Feeds that only exist over `http` need `--cidr-source-allow-insecure-http` (Helm:
+`cidrSource.allowInsecureHTTP: true`), which is logged as a warning at startup. Consider the
+[apply delay](#delaying-new-cidrs-from-a-source) for them: it gives time to see addresses that
+someone on the path added.
+
 Notes:
 
 - The failure is handled like the other guardrails: the object keeps its last-known-good status,
   the reason appears in its `UpToDate` condition, and the controller logs
   `…; rejecting external CIDR source: access refused…` with the `guard` field set to
-  `cidr-source-allowlist` or `private-destinations`.
+  `cidr-source-allowlist`, `private-destinations` or `insecure-http`.
 - **Proxies.** `HTTP_PROXY`/`HTTPS_PROXY` are still honoured. With a proxy, the destination guard
   applies to the connection to the proxy, so a proxy on a private address needs
   `--cidr-source-allow-private-destinations`; the allowlist is still checked against the request
@@ -457,6 +473,7 @@ cidrSource:
   applyDelay: 0s                 # see "Delaying new CIDRs from a source"
   allowlist: []                  # see "Restricting where sources can be fetched from"
   allowPrivateDestinations: false
+  allowInsecureHTTP: false       # see "Restricting where sources can be fetched from"
 ```
 
 Every key is optional; an unset key keeps the default. Things to know:
@@ -465,7 +482,7 @@ Every key is optional; an unset key keeps the default. Things to know:
   affect how Ingress, Service, NetworkPolicy or Gateway objects consume the result.
 - **Invalid values stop the controller at startup.** A mask outside 1–32 (IPv4) or 1–128 (IPv6),
   a zero/negative timeout, size, cost limit, entry limit or retry interval, a negative apply delay, or an allowlist entry that is not `scheme://host[:port]`
-  (a wildcard, a path, credentials, another scheme) is rejected with a message naming the problem.
+  (a wildcard, a path, credentials, another scheme, or `http://` without `--cidr-source-allow-insecure-http`) is rejected with a message naming the problem.
   Zero is *not* a way to switch a protection off, and it is not silently replaced by the default.
   The apply delay is the exception: it is off by default, and `0` keeps it off.
 - **The effective values are logged at startup** as one `remote CIDR source guardrails` line with a field per setting (`minMaskIPv4`, `fetchTimeout`, `allowlist`, …).
@@ -503,6 +520,7 @@ Every key is optional; an unset key keeps the default. Things to know:
 | `--cidr-source-retry-interval` | `5m` | How soon a failed remote fetch is retried. An object with a shorter `spec.requeueAfter` is retried at that interval instead. See [Retrying a failed fetch](#retrying-a-failed-fetch). |
 | `--cidr-source-apply-delay` | `0` *(off)* | How long a CIDR new to a remote source waits in `status.pending` before it is used, e.g. `24h`. Only additions from the source's response wait: CIDRs the source removes are taken out right away, and `spec.cidrs`, the first list of a new object, and a source changed in the spec (`uri`, `cel`, `jsonPath`, `format`) are used right away. See [Delaying new CIDRs from a source](#delaying-new-cidrs-from-a-source). |
 | `--cidr-source-allowlist` | *(empty: any host)* | Origin a remote CIDR source may be fetched from, as `scheme://host[:port]`; a bare `host[:port]` means https. Repeat the flag or comma-separate to allow several. See [Restricting where sources can be fetched from](#restricting-where-sources-can-be-fetched-from). |
+| `--cidr-source-allow-insecure-http` | `false` | Allow remote sources over plain `http`, and `http://` allowlist entries. By default only `https` is fetched. `headersFrom` values are never sent over `http`, and a redirect from `https` to `http` is always refused. See [Restricting where sources can be fetched from](#restricting-where-sources-can-be-fetched-from). |
 | `--cidr-source-allow-private-destinations` | `false` | Allow remote sources to connect to loopback, link-local (cloud metadata), private and other non-public addresses. By default such connections are refused. |
 | `--secret-label-selector` | `<annotation-prefix>/cidr-header-source=true` | Label selector of the Secrets and ConfigMaps the controller caches and may read as headers. Others can't be read. Only used with `--http-headers-enabled`. |
 | `--cluster-cidrs-headers-namespace` | *(the controller's namespace)* | The only namespace the `headersFrom` of a `ClusterCIDRs` may read from. A `CIDRs` object always reads from its own namespace. |

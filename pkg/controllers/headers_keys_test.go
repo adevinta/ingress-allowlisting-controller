@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 
@@ -96,7 +95,7 @@ func TestCIDRsFetchSendsOnlyTheListedKeys(t *testing.T) {
 	require.NoError(t, err)
 	var mu sync.Mutex
 	var received http.Header
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		received = r.Header.Clone()
 		mu.Unlock()
