@@ -77,6 +77,12 @@ func TestBypasses(t *testing.T) {
 			want:   true,
 		},
 		{
+			name:   "a deny-all policy opens nothing",
+			broad:  AllowRule{CIDRs: []string{"127.0.0.2/32"}, Hosts: host},
+			narrow: AllowRule{CIDRs: office, Hosts: host, Paths: []string{"/admin"}},
+			want:   false,
+		},
+		{
 			name:   "other host",
 			broad:  AllowRule{CIDRs: everyone, Hosts: []string{"www.example.com"}, Paths: []string{"/*"}},
 			narrow: AllowRule{CIDRs: office, Hosts: host, Paths: []string{"/admin"}},

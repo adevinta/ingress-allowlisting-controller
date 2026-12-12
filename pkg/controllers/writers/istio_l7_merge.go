@@ -119,13 +119,38 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 			})
 			continue
 		}
-		for _, rule := range sibling.Spec.Rules {
+		// A rule matching only by regex paths adds nothing: a tuple without paths would allow the
+		// sibling's CIDRs on every path of its hosts. With only such rules, a deny-all tuple keeps
+		// an ALLOW rule on the Gateway (see RegexPathFilter).
+		var regexRules []int
+		regexOnly := 0
+		for i, rule := range sibling.Spec.Rules {
+			regex, only := regexPaths(rule.Matches)
+			if regex {
+				regexRules = append(regexRules, i)
+			}
+			if only {
+				regexOnly++
+				continue
+			}
 			paths := util.DedupSorted(w.TranslatePaths(rule.Matches))
 			tuples = append(tuples, mergedTuple{
 				cidrKey: cidrKey, hostKey: hostKey,
 				cidrs: sortedIPs, hosts: hosts,
 				paths: paths,
 			})
+		}
+		if regexOnly == len(sibling.Spec.Rules) {
+			tuples = append(tuples, mergedTuple{
+				cidrKey: resolvers.DenyAllCIDR, hostKey: hostKey,
+				cidrs: []string{resolvers.DenyAllCIDR}, hosts: hosts,
+				paths: nil,
+			})
+		}
+		if len(regexRules) > 0 {
+			msg := RegexPathNote(regexRules)
+			log.DefaultLogger.WithContext(ctx).Warnf("HTTPRoute %s/%s: %s", sibling.Namespace, sibling.Name, msg)
+			w.cidrResolver.WarningEvent(sibling, RegexPathNotSupportedReason, "WritePolicy", msg)
 		}
 	}
 

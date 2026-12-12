@@ -8,6 +8,8 @@ import (
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // AllowRule is one rule of an ALLOW policy: the CIDRs it lets in, on which hosts and paths. Empty
@@ -79,7 +81,9 @@ func Bypasses(broad, narrow AllowRule) bool {
 	if !slices.ContainsFunc(samplePaths(narrow.Paths), func(p string) bool { return matchesAny(broad.Paths, p, pathMatches) }) {
 		return false
 	}
-	return slices.ContainsFunc(broad.CIDRs, func(c string) bool { return !containedInAny(c, narrow.CIDRs) })
+	// The deny-all address lets no client in: a deny-all policy (no CIDRs found, or regex-only
+	// rules) opens nothing.
+	return slices.ContainsFunc(broad.CIDRs, func(c string) bool { return c != resolvers.DenyAllCIDR && !containedInAny(c, narrow.CIDRs) })
 }
 
 // containedInAny reports whether every address of cidr is in one of cidrs. A value that is not a

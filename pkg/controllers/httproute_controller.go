@@ -132,6 +132,8 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	mergeRefused := map[string]bool{}
 	// overlaps are the Gateways whose policies are checked for overlapping paths at the end.
 	var overlaps []overlapCheck
+	// regexWarned: the RegexPathNotSupported Event is recorded once per reconcile, not per Gateway.
+	regexWarned := false
 
 	for _, ref := range parentRefs {
 		gatewayNS := httproute.Namespace
@@ -239,13 +241,42 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			addRules(nil)
 			log.Debugf("policy (host) created/updated for HTTPRoute %s → gateway %s/%s", httproute.GetName(), gateway.Namespace, gateway.Name)
 		default:
-			// granularity=rule (default): one policy per HTTPRoute rule.
+			// granularity=rule (default): one policy per HTTPRoute rule. A writer that can't
+			// express regex paths gets none for a rule matching only by them: a policy without
+			// paths would allow the route's CIDRs on every path of its hosts.
+			regexFilter, _ := writer.(writers.RegexPathFilter)
+			var regexRules []int
+			regexOnly := 0
 			for ruleIdx, paths := range rulePaths {
+				if regexFilter != nil {
+					regex, only := regexFilter.RegexPaths(httproute.Spec.Rules[ruleIdx].Matches)
+					if regex {
+						regexRules = append(regexRules, ruleIdx)
+					}
+					if only {
+						regexOnly++
+						continue
+					}
+				}
 				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, paths)); err != nil {
 					return ctrl.Result{}, err
 				}
 				addRules(paths)
 				log.Debugf("policy (rule) created/updated for HTTPRoute %s rule %d → gateway %s/%s", httproute.GetName(), ruleIdx, gateway.Namespace, gateway.Name)
+			}
+			// Only regex rules: no policy at all would leave the Gateway without an ALLOW policy
+			// if it is the only route, and Istio then allows every request. A deny-all one closes
+			// them (see docs/security.md#istio-allow-or-semantics).
+			if regexOnly > 0 && regexOnly == len(rulePaths) {
+				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, []string{resolvers.DenyAllCIDR}, hostnames, nil)); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
+			if len(regexRules) > 0 && !regexWarned {
+				regexWarned = true
+				msg := writers.RegexPathNote(regexRules)
+				log.Warnf("HTTPRoute %s/%s: %s", httproute.Namespace, httproute.Name, msg)
+				r.CidrResolver.WarningEvent(&httproute, writers.RegexPathNotSupportedReason, "WritePolicy", msg)
 			}
 			// Fallback: HTTPRoute with no rules — single policy, no path restriction.
 			if len(rulePaths) == 0 {

@@ -90,7 +90,7 @@ The reconciler (`HTTPRouteAllowlistingReconciler`, `GatewayAllowlistingReconcile
 
 | Controller | `GatewayClass.controllerName` | Creates | Granularity | Merge support | Path support | Implemented |
 |---|---|---|---|---|---|---|
-| Istio | `istio.io/gateway-controller` | `AuthorizationPolicy` (TargetRef → Gateway, per route) | HTTPRoute + host + path | ✅ (`MergeableL7PolicyWriter`) | ✅ (`granularity` annotation) | ✅ |
+| Istio | `istio.io/gateway-controller` | `AuthorizationPolicy` (TargetRef → Gateway, per route) | HTTPRoute + host + path | ✅ (`MergeableL7PolicyWriter`) | ✅ (`granularity` annotation; `PathPrefix`/`Exact`, regex fails closed: [path matches](gateway-api.md#path-matches)) | ✅ |
 | Traefik | `traefik.io/gateway-controller` | `Middleware` (IPAllowList) | HTTPRoute | ➖ not supported | ➖ not applicable | ✅ |
 | Envoy Gateway | `gateway.envoyproxy.io/gatewayclass-controller` | `SecurityPolicy` (TargetRef → HTTPRoute) | HTTPRoute + host + path | 🔲 TODO | 🔲 TODO | 🔲 TODO |
 
