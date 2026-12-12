@@ -1,7 +1,11 @@
 package writers
 
 import (
+	"context"
+	"fmt"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -83,6 +87,30 @@ func TestBypasses(t *testing.T) {
 			want:   false,
 		},
 		{
+			name:   "a bare IP is the same as its /32",
+			broad:  AllowRule{CIDRs: []string{"192.0.2.7"}, Hosts: host, Paths: []string{"/*"}},
+			narrow: AllowRule{CIDRs: []string{"198.51.100.0/24", "192.0.2.7/32"}, Hosts: host, Paths: []string{"/admin"}},
+			want:   false,
+		},
+		{
+			name:   "inside one of several prefix lengths",
+			broad:  AllowRule{CIDRs: []string{"198.51.100.128/25", "192.0.2.7", "2001:db8:1::/48"}, Hosts: host, Paths: []string{"/*"}},
+			narrow: AllowRule{CIDRs: []string{"192.0.2.0/24", "198.51.100.0/24", "2001:db8::/32"}, Hosts: host, Paths: []string{"/admin"}},
+			want:   false,
+		},
+		{
+			name:   "a value that is not a CIDR is compared as written",
+			broad:  AllowRule{CIDRs: []string{"not-a-cidr"}, Hosts: host, Paths: []string{"/*"}},
+			narrow: AllowRule{CIDRs: []string{"not-a-cidr"}, Hosts: host, Paths: []string{"/admin"}},
+			want:   false,
+		},
+		{
+			name:   "a value that is not a CIDR, missing from the narrow rule",
+			broad:  AllowRule{CIDRs: []string{"not-a-cidr"}, Hosts: host, Paths: []string{"/*"}},
+			narrow: AllowRule{CIDRs: everyone, Hosts: host, Paths: []string{"/admin"}},
+			want:   true,
+		},
+		{
 			name:   "other host",
 			broad:  AllowRule{CIDRs: everyone, Hosts: []string{"www.example.com"}, Paths: []string{"/*"}},
 			narrow: AllowRule{CIDRs: office, Hosts: host, Paths: []string{"/admin"}},
@@ -111,5 +139,90 @@ func TestBypasses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, Bypasses(tc.broad, tc.narrow))
 		})
+	}
+}
+
+// slash32s are n distinct /32s in 10.0.0.0/8.
+func slash32s(n int) []string {
+	cidrs := make([]string, n)
+	for i := range cidrs {
+		cidrs[i] = fmt.Sprintf("10.%d.%d.%d/32", i>>16&0xff, i>>8&0xff, i&0xff)
+	}
+	return cidrs
+}
+
+// TestBypassesLargeSets verifies that comparing two rules costs lookups, not a walk over every
+// pair of CIDRs: two rules with 10,000 CIDRs each (the CRD maximum of inline CIDRs) took seconds
+// before, and the overlap check compares every pair of rules on a Gateway.
+func TestBypassesLargeSets(t *testing.T) {
+	host := []string{"shop.example.com"}
+	many := slash32s(10_000)
+	start := time.Now()
+
+	same := PrepareRule(AllowRule{CIDRs: many, Hosts: host, Paths: []string{"/*"}})
+	bypasses, ok := same.Bypasses(same, nil)
+	assert.True(t, ok)
+	assert.False(t, bypasses, "the same CIDRs open nothing more")
+
+	inside := PrepareRule(AllowRule{CIDRs: many, Hosts: host, Paths: []string{"/*"}})
+	wide := PrepareRule(AllowRule{CIDRs: append([]string{"10.0.0.0/8"}, many[:10]...), Hosts: host, Paths: []string{"/admin"}})
+	bypasses, ok = inside.Bypasses(wide, nil)
+	assert.True(t, ok)
+	assert.False(t, bypasses, "every /32 is inside 10.0.0.0/8")
+
+	outside := PrepareRule(AllowRule{CIDRs: append(slices.Clone(many), "192.0.2.1/32"), Hosts: host, Paths: []string{"/*"}})
+	bypasses, ok = outside.Bypasses(same, nil)
+	assert.True(t, ok)
+	assert.True(t, bypasses, "192.0.2.1 is not in the narrow rule")
+
+	assert.Less(t, time.Since(start), 2*time.Second)
+}
+
+func TestOverlapBudget(t *testing.T) {
+	host := []string{"shop.example.com"}
+	broad := PrepareRule(AllowRule{CIDRs: slash32s(1000), Hosts: host, Paths: []string{"/*"}})
+	narrow := PrepareRule(AllowRule{CIDRs: []string{"10.0.0.0/8"}, Hosts: host, Paths: []string{"/admin"}})
+
+	t.Run("enough", func(t *testing.T) {
+		budget := NewOverlapBudget(context.Background(), 10_000)
+		bypasses, ok := broad.Bypasses(narrow, budget)
+		assert.True(t, ok)
+		assert.False(t, bypasses)
+		assert.False(t, budget.Exceeded())
+	})
+	t.Run("too small", func(t *testing.T) {
+		budget := NewOverlapBudget(context.Background(), 100)
+		_, ok := broad.Bypasses(narrow, budget)
+		assert.False(t, ok)
+		assert.True(t, budget.Exceeded())
+		_, ok = broad.Bypasses(narrow, budget)
+		assert.False(t, ok, "an exceeded budget stays exceeded")
+	})
+	t.Run("context done", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		budget := NewOverlapBudget(ctx, 10_000)
+		_, ok := broad.Bypasses(narrow, budget)
+		assert.False(t, ok)
+		assert.True(t, budget.Exceeded())
+	})
+}
+
+func TestPreparedRuleKey(t *testing.T) {
+	rule := AllowRule{Policy: "ns/a", CIDRs: []string{"192.0.2.0/24", "10.0.0.1"}, Hosts: []string{"h"}, Paths: []string{"/*"}}
+	reordered := rule
+	reordered.CIDRs = []string{"10.0.0.1/32", "192.0.2.0/24", "10.0.0.1"}
+	assert.Equal(t, PrepareRule(rule).Key(), PrepareRule(reordered).Key(), "order, duplicates and a bare IP don't change the key")
+
+	for name, change := range map[string]func(*AllowRule){
+		"policy": func(r *AllowRule) { r.Policy = "ns/b" },
+		"mine":   func(r *AllowRule) { r.Mine = true },
+		"cidrs":  func(r *AllowRule) { r.CIDRs = []string{"192.0.2.0/24"} },
+		"hosts":  func(r *AllowRule) { r.Hosts = []string{"other"} },
+		"paths":  func(r *AllowRule) { r.Paths = []string{"/admin"} },
+	} {
+		other := rule
+		change(&other)
+		assert.NotEqual(t, PrepareRule(rule).Key(), PrepareRule(other).Key(), name)
 	}
 }
