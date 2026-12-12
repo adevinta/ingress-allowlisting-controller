@@ -118,6 +118,9 @@ spec:
 {{- if .allowPrivateDestinations }}
         - "--cidr-source-allow-private-destinations"
 {{- end }}
+{{- if .allowInsecureHTTP }}
+        - "--cidr-source-allow-insecure-http"
+{{- end }}
 {{- end }}
         env:
         # Lets the Go GC work harder as the heap nears the container limit instead of being

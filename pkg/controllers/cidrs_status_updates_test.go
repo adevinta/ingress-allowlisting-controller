@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,7 +43,7 @@ func TestIgnoreStatusOnlyUpdates(t *testing.T) {
 func TestCIDRsReconcileConditionShowsLatestError(t *testing.T) {
 	ctx := context.Background()
 	status := http.StatusForbidden
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(status) }))
 	defer server.Close()
 
 	cidrs := &ipamv1alpha1.CIDRs{
@@ -88,7 +87,7 @@ func TestCIDRsStatusWriteDoesNotLoop(t *testing.T) {
 	run := func(t *testing.T, triggers func(event.UpdateEvent) bool) (fetches int, message string) {
 		t.Helper()
 		ctx := context.Background()
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			fetches++
 			w.WriteHeader(500 + fetches) // a different error each time: 501, 502, ...
 		}))

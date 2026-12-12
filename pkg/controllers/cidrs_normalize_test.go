@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -47,7 +46,7 @@ func TestNormalizeCIDR(t *testing.T) {
 func reconcileRemote(t *testing.T, body string, inline []string, status ipamv1alpha1.CIDRsStatus) *ipamv1alpha1.CIDRs {
 	t.Helper()
 	ctx := context.Background()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(body))
 	}))

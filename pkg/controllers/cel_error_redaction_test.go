@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -65,7 +64,7 @@ func TestCELEvalErrorDoesNotShowItsCause(t *testing.T) {
 func TestCIDRsCELFailureIsNotShownInTheCondition(t *testing.T) {
 	const marker = "response-value-123"
 	ctx := context.Background()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"name": "` + marker + `"}`))
 	}))
 	defer server.Close()

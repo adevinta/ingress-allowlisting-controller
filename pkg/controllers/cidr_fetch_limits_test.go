@@ -111,7 +111,7 @@ func TestFetchTimeout(t *testing.T) {
 	opts := CIDRSourceOptions{FetchTimeout: 150 * time.Millisecond}
 
 	// A server that accepts the request and then never answers.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 		case <-time.After(5 * time.Second):
@@ -129,7 +129,7 @@ func TestFetchTimeoutWhileBodyStalls(t *testing.T) {
 	opts := CIDRSourceOptions{FetchTimeout: 150 * time.Millisecond}
 
 	// Headers arrive at once, then the body trickles forever.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("- 10.0.0.0/8\n"))
 		w.(http.Flusher).Flush()
@@ -152,7 +152,7 @@ func TestResponseSizeCap(t *testing.T) {
 	opts := CIDRSourceOptions{MaxResponseBytes: 50}
 
 	serve := func(body string) *httptest.Server {
-		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, body)
 		}))
 	}
@@ -194,7 +194,7 @@ func TestMaxEntries(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		fmt.Fprintf(&body, "- 10.0.0.%d\n", i)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, body.String())
 	}))
 	defer server.Close()
@@ -438,7 +438,7 @@ func TestCIDRSourceOptionsDefaults(t *testing.T) {
 }
 
 func TestConfiguredMinMaskIsHonouredOnFetch(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "- 10.0.0.0/8\n")
 	}))
 	defer server.Close()
@@ -462,7 +462,7 @@ func TestSetupRejectsInvalidCIDRSourceOptions(t *testing.T) {
 }
 
 func TestCELCostLimitKeepsLastGoodOnFetch(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, strings.Repeat("- 10.1.0.0/16\n", 50))
 	}))
 	defer server.Close()
@@ -517,15 +517,15 @@ func TestFetchLimitTripped(t *testing.T) {
 }
 
 func TestFailedFetchIsRetried(t *testing.T) {
-	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	failing := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer failing.Close()
-	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	healthy := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "- 10.0.0.0/16\n")
 	}))
 	defer healthy.Close()
-	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	empty := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "[]\n")
 	}))
 	defer empty.Close()

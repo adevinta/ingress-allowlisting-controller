@@ -6,7 +6,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/http/httptest"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -174,7 +173,7 @@ func TestCIDRsProcessingMemoryBudget(t *testing.T) {
 	reconcileBody := func(t *testing.T, body string, processing ipamv1alpha1.Processing) (*ipamv1alpha1.CIDRs, string) {
 		t.Helper()
 		runtime.GC()
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+		server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
 		t.Cleanup(server.Close)
 		cidrs := &ipamv1alpha1.CIDRs{
 			ObjectMeta: metav1.ObjectMeta{Name: "feed", Namespace: "team-a"},

@@ -251,7 +251,7 @@ func TestFetchPolicyDenied(t *testing.T) {
 func countingServer(t *testing.T, h http.HandlerFunc) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		h(w, r)
 	}))
@@ -282,7 +282,7 @@ func TestPrivateDestinationGuardOnRealConnections(t *testing.T) {
 		server, hits := countingServer(t, yamlList("10.1.0.0/16"))
 		u, err := url.Parse(server.URL)
 		require.NoError(t, err)
-		byName := "http://localhost:" + u.Port()
+		byName := "https://localhost:" + u.Port()
 
 		cidrs := reconcileWithGuards(t, byName, ipamv1alpha1.Processing{}, CIDRSourceOptions{})
 
@@ -326,8 +326,8 @@ func TestAllowlistOnRealConnections(t *testing.T) {
 		u, err := url.Parse(server.URL)
 		require.NoError(t, err)
 
-		// Same host and port, but the entry says https while the server speaks http.
-		cidrs := reconcileFromServer(t, server.URL, ipamv1alpha1.Processing{}, CIDRSourceOptions{Allowlist: []string{"https://" + u.Host}})
+		// Same host and port, but the entry says http while the server speaks https.
+		cidrs := reconcileFromServer(t, server.URL, ipamv1alpha1.Processing{}, CIDRSourceOptions{Allowlist: []string{"http://" + u.Host}, AllowInsecureHTTP: true})
 
 		requireFailedKeepingLastGood(t, cidrs, "source not in allowlist")
 		assert.Zero(t, hits.Load())
@@ -339,7 +339,7 @@ func TestAllowlistOnRealConnections(t *testing.T) {
 		require.NoError(t, err)
 
 		cidrs := reconcileFromServer(t, server.URL, ipamv1alpha1.Processing{},
-			CIDRSourceOptions{Allowlist: []string{"https://" + u.Host, "http://" + u.Host}})
+			CIDRSourceOptions{Allowlist: []string{"https://" + u.Host, "http://" + u.Host}, AllowInsecureHTTP: true})
 
 		assert.Equal(t, []string{"10.1.0.0/16"}, cidrs.Status.CIDRs)
 	})
@@ -485,7 +485,7 @@ func TestHeadersFromDroppedOnCrossOriginRedirect(t *testing.T) {
 	}
 
 	t.Run("a redirect within the origin keeps the headers", func(t *testing.T) {
-		server := httptest.NewServer(nil)
+		server := newSourceServer(t, nil)
 		t.Cleanup(server.Close)
 
 		got, cidrs := fetch(t, server.URL+"/redirect", server, server.URL)
@@ -495,9 +495,9 @@ func TestHeadersFromDroppedOnCrossOriginRedirect(t *testing.T) {
 	})
 
 	t.Run("a redirect to another origin drops them, even an allowlisted one", func(t *testing.T) {
-		other := httptest.NewServer(nil)
+		other := newSourceServer(t, nil)
 		t.Cleanup(other.Close)
-		source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		source := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, other.URL+"/list", http.StatusFound)
 		}))
 		t.Cleanup(source.Close)
@@ -511,11 +511,21 @@ func TestHeadersFromDroppedOnCrossOriginRedirect(t *testing.T) {
 
 func TestCIDRSourceOptionsValidateAllowlist(t *testing.T) {
 	o := DefaultCIDRSourceOptions()
-	o.Allowlist = []string{"https://ip-ranges.amazonaws.com", "http://ip-ranges.amazonaws.com", "api.github.com"}
+	o.Allowlist = []string{"https://ip-ranges.amazonaws.com", "api.github.com"}
 	require.NoError(t, o.Validate())
 
-	o.Allowlist = []string{"https://ok.example.com", "https://*.example.com"}
+	// An http entry can't match without --cidr-source-allow-insecure-http: refused at startup,
+	// not silently dead.
+	o.Allowlist = []string{"https://ip-ranges.amazonaws.com", "http://ip-ranges.amazonaws.com"}
 	err := o.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "http://ip-ranges.amazonaws.com:80 is plain http, which needs --cidr-source-allow-insecure-http")
+	o.AllowInsecureHTTP = true
+	require.NoError(t, o.Validate())
+	o.AllowInsecureHTTP = false
+
+	o.Allowlist = []string{"https://ok.example.com", "https://*.example.com"}
+	err = o.Validate()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "allowlist")
 	assert.Contains(t, err.Error(), "wildcards")
@@ -545,11 +555,11 @@ func TestRedactURI(t *testing.T) {
 // TestFetchErrorInConditionIsRedacted verifies that a failed fetch doesn't put the source's token
 // or password into the status condition: Go's error text contains the URL with its query.
 func TestFetchErrorInConditionIsRedacted(t *testing.T) {
-	cidrs := reconcileFromServer(t, "http://user:pa55w0rd@127.0.0.1:1/feed.json?token=SECRET-TOKEN", ipamv1alpha1.Processing{}, CIDRSourceOptions{})
+	cidrs := reconcileFromServer(t, "https://user:pa55w0rd@127.0.0.1:1/feed.json?token=SECRET-TOKEN", ipamv1alpha1.Processing{}, CIDRSourceOptions{})
 
 	require.Len(t, cidrs.Status.Conditions, 1)
 	msg := cidrs.Status.Conditions[0].Message
-	assert.Contains(t, msg, `"http://127.0.0.1:1/feed.json"`, "the redacted URL still says which source failed")
+	assert.Contains(t, msg, `"https://127.0.0.1:1/feed.json"`, "the redacted URL still says which source failed")
 	assert.NotContains(t, msg, "SECRET-TOKEN")
 	assert.NotContains(t, msg, "pa55w0rd")
 	assert.NotContains(t, msg, "user")

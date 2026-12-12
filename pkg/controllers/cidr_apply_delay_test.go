@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -100,7 +99,7 @@ func TestCIDRsApplyDelay(t *testing.T) {
 	var mu sync.Mutex
 	feed := []string{"10.0.0.0/8"}
 	setFeed := func(cidrs ...string) { mu.Lock(); defer mu.Unlock(); feed = cidrs }
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		_, _ = w.Write([]byte("- " + strings.Join(feed, "\n- ") + "\n"))
@@ -255,7 +254,7 @@ func TestCIDRsApplyDelaySpecChange(t *testing.T) {
 	mux.HandleFunc("/obj", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`{"ips": ["10.0.0.0/8"], "other": ["13.0.0.0/8"]}`))
 	})
-	server := httptest.NewServer(mux)
+	server := newSourceServer(t, mux)
 	defer server.Close()
 
 	setup := func(t *testing.T, location ipamv1alpha1.CIDRsLocation, status ipamv1alpha1.CIDRsStatus) (func(now time.Time) ipamv1alpha1.CIDRsStatus, func(func(*ipamv1alpha1.CIDRsLocation))) {

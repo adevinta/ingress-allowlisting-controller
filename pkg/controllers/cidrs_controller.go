@@ -340,6 +340,10 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 	if err := checkAllowed(origins, req.URL); err != nil {
 		return nil, 0, err
 	}
+	sendsHeaders := r.HTTPHeadersEnabled && len(spec.CIDRsSource.Location.HeadersFrom) > 0
+	if err := checkScheme(req.URL, opts.AllowInsecureHTTP, sendsHeaders); err != nil {
+		return nil, 0, err
+	}
 	// The headers read from Secrets and ConfigMaps, kept apart so that a redirect to another
 	// origin can drop them.
 	refHeaders := http.Header{}
