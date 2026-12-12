@@ -39,6 +39,12 @@ const (
 	// repeating one ([0,0,0]) returns the same value several times, and chained unions multiply.
 	maxJSONPathUnionFanout = 8
 
+	// maxJSONPathBlocks is how many blocks a JSONPath expression may have: its {...}, range and end
+	// included, and the text between them. client-go's evaluator runs every block on the whole
+	// response and keeps the results of all of them, so a block repeated a thousand times
+	// ({.prefixes[*].ip_prefix}{.prefixes[*].ip_prefix}...) returns a thousand times what one does.
+	maxJSONPathBlocks = 8
+
 	// maxCELEvalDuration is how long one CEL evaluation may run. The cost limit is what stops an
 	// expensive expression; this is behind it, for the work the cost does not show. A list made by
 	// concatenation (a + b) is a view on its two operands, and cel-go computes its size, and so
@@ -147,14 +153,19 @@ func documentNestedDeeperThan(root interface{}, limit int) bool {
 //   - recursive descent (..) at most once: each one visits every descendant of every value the
 //     step before returned, so chained ones grow with the depth of the document to that power
 //     (three of them on a document 80 levels deep return 82,160 values);
-//   - the unions at most maxJSONPathUnionFanout together, see there.
+//   - the unions at most maxJSONPathUnionFanout together, see there;
+//   - at most maxJSONPathBlocks blocks, see there.
 //
 // A document nested deeper than maxDocumentDepth is refused before this, and its size is capped by
-// the response size limit, so what is left is about the size of the document times its depth.
+// the response size limit, so what is left is about the size of the document times its depth, for
+// each of the few blocks.
 func checkJSONPathCost(expression string) error {
 	parser, err := jsonpath.Parse("cidrs", expression)
 	if err != nil {
 		return fmt.Errorf("failed to parse jsonpath: %w", err)
+	}
+	if blocks := len(parser.Root.Nodes); blocks > maxJSONPathBlocks {
+		return fmt.Errorf("jsonpath: the expression has %d blocks ({...}, and the text between them), at most %d are accepted: each one is run on the whole response and adds its results to the others", blocks, maxJSONPathBlocks)
 	}
 	recursions, fanout := 0, 1
 	var walk func(node jsonpath.Node)
