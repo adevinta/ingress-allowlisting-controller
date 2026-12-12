@@ -1,5 +1,34 @@
 # Security considerations
 
+## Istio ALLOW-OR semantics
+
+Everything the controller writes for Istio is an `AuthorizationPolicy` with `action: ALLOW`, and
+Istio combines them with OR. For a request reaching a Gateway:
+
+1. `CUSTOM` and `DENY` policies are checked first; a matching `DENY` denies the request.
+2. If the Gateway has **no** ALLOW policy at all, the request is allowed.
+3. Otherwise the request is allowed if it matches **any** ALLOW policy, and denied if it matches
+   none.
+
+There is no "most specific policy wins" and no notion of whose policy it is: a policy that
+matches a request allows it, whatever route Gateway API sends the request to, and whatever other
+policies say about the same host or path. Each policy can only add access. So an allowlist is
+only as narrow as the widest ALLOW policy that matches the same requests:
+
+| Policies on one Gateway | Effect | See |
+|---|---|---|
+| a Gateway policy and HTTPRoute policies | a route's policy allows its CIDRs whatever the Gateway's says | [below](#gateway-vs-httproute-allowlisting--do-not-mix-istio) |
+| two routes claiming the same hostname, or a wildcard over it | each route's CIDRs reach the host | [gateway-api.md](gateway-api.md#httproute--istio-authorizationpolicy-l7) |
+| a route for `/` and a route for `/admin` on one host | the `/` route's CIDRs reach `/admin` | [Overlapping paths on one host](#overlapping-paths-on-one-host-istio) |
+| a Gateway policy and its Service's `loadBalancerSourceRanges` | not ORed: the load balancer filters first | [service.md](service.md#services-generated-for-a-gateway) |
+
+Rule 2 also works the other way: removing the last ALLOW policy of a Gateway opens it to
+everyone, and adding the first one closes everything it doesn't match. To restrict what any
+ALLOW policy can open, add a `DENY` policy, which wins over every ALLOW (see
+[Protecting a cross-namespace Gateway with a DENY policy](#protecting-a-cross-namespace-gateway-with-a-deny-policy-istio)).
+
+---
+
 ## Gateway vs HTTPRoute allowlisting — do not mix (Istio)
 
 The Gateway controller creates an `AuthorizationPolicy` with `action: ALLOW` targeting the
@@ -8,7 +37,8 @@ Gateway directly — **L4-level** protection (IP-only, no hostname matching).
 The HTTPRoute controller creates `AuthorizationPolicy` resources scoped per-hostname —
 **L7-level** protection.
 
-**Istio evaluates multiple ALLOW policies with OR logic.** A request is allowed if it matches
+**Istio evaluates multiple ALLOW policies with OR logic** (see
+[Istio ALLOW-OR semantics](#istio-allow-or-semantics)). A request is allowed if it matches
 ANY ALLOW policy targeting that resource:
 
 ```
@@ -23,6 +53,18 @@ HTTPRoutes.** Pick one level:
 
 - **Gateway-level** — uniform allowlist for all traffic through the gateway, regardless of hostname.
 - **HTTPRoute-level** — per-route control with different CIDRs per service.
+
+---
+
+## Overlapping paths on one host (Istio)
+
+The [ALLOW-OR semantics](#istio-allow-or-semantics) apply between HTTPRoutes too. With a route for `/` open to everyone and a route for
+`/admin` restricted to the office, on the same host, the `/` policy also matches `/admin`, and
+everyone reaches the admin backend. No malicious tenant is needed: the common "public site +
+restricted `/admin`" layout loses its restriction, with any request from an address in the broader
+allowlist. The controller warns about it (Event `OverlappingAllowPolicies`) but doesn't change the
+policies. Give each audience its own hostname. See
+[gateway-api.md](gateway-api.md#overlapping-paths-on-one-host).
 
 ---
 

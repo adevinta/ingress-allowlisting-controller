@@ -8,7 +8,7 @@ The output depends on which ingress controller is installed:
 | Gateway controller | Gateway annotation → | HTTPRoute annotation → |
 |---|---|---|
 | Istio (`istio.io/gateway-controller`) | `AuthorizationPolicy` (L4) | `AuthorizationPolicy` (L7) |
-| Traefik (`traefik.io/gateway-controller`) | _(not applicable)_ | `Middleware` (IPAllowList) |
+| Traefik (`traefik.io/gateway-controller`) | _(not supported, annotate the HTTPRoutes)_ | `Middleware` (IPAllowList) |
 
 **Auto-detection:** the controller checks at startup which CRDs are present (`AuthorizationPolicy`,
 `Middleware`) and registers only the relevant writers. No flags are needed; both can be active
@@ -38,6 +38,23 @@ Both accept a comma-separated list. Apply them to the `Gateway` or `HTTPRoute` o
 Removing the annotation deletes the AuthorizationPolicy or Middleware the controller created for
 the object, so its allowlist is lifted.
 
+**An annotated object that gets no allowlist** is told so with a Warning Event
+`AllowlistNotApplied` on the object, and a warning in the controller log:
+
+- a Gateway whose GatewayClass the controller has no Gateway-level writer for (every Traefik
+  Gateway: annotate its HTTPRoutes instead), or whose GatewayClass doesn't exist;
+- an HTTPRoute without a Gateway parentRef, or for a parentRef whose Gateway or GatewayClass
+  doesn't exist, whose controller isn't supported, or that doesn't accept the route
+  (`allowedRoutes`, listener hostnames);
+- an Istio HTTPRoute without `hostnames` (see below).
+
+```bash
+kubectl get events -A --field-selector reason=AllowlistNotApplied
+```
+
+Check them: unless another policy restricts the Gateway, such an object is served to every client
+whatever its annotation says.
+
 The Service the implementation creates for a Gateway inherits the Gateway's annotations (Istio),
 but `--service-support-enabled` leaves it alone: `loadBalancerSourceRanges` there would apply at the
 load balancer, before the HTTPRoutes' policies, and block what the routes allow. See
@@ -51,6 +68,11 @@ load balancer, before the HTTPRoutes' policies, and block what the routes allow.
 > `X-Forwarded-For` header. See
 > [AWS: preserving client IP for IP-based filtering](security.md#aws-preserving-client-ip-for-ip-based-filtering-istio),
 > including how to check it.
+
+> **Istio ORs ALLOW policies.** A request is allowed when it matches any ALLOW policy on the
+> Gateway, whatever route serves it: a policy can only add access, never narrow another one. This
+> is behind the warnings below (Gateway vs HTTPRoute, shared hostnames, overlapping paths). See
+> [Istio ALLOW-OR semantics](security.md#istio-allow-or-semantics).
 
 ## Gateway → Istio AuthorizationPolicy (L4)
 
@@ -131,8 +153,8 @@ controller startup.
 **`hostnames` is required.** An HTTPRoute without `hostnames` gets no AP, with or without
 paths, and an AP created for it earlier is deleted. Such an AP would have no `to.hosts`, and
 paths alone don't limit it to a host. It would allow the route's CIDRs on every host of the
-gateway, including hosts of other routes and namespaces. The controller logs a warning on each
-reconcile of such a route. In merge mode, the route is left out of the merged AP, and the rest
+gateway, including hosts of other routes and namespaces. The controller logs a warning and
+records a Warning Event `AllowlistNotApplied` on each reconcile of such a route. In merge mode, the route is left out of the merged AP, and the rest
 of the group still applies. If the route's AP was the only ALLOW policy on that gateway, removing
 it puts the gateway back to Istio's default, which allows all traffic.
 
@@ -149,8 +171,9 @@ listeners the parentRef targets (`sectionName`, `port`), the controller checks:
   the controller reads the route namespace's labels, with no watch, and keeps them for 10 minutes.
 
 A route the Gateway doesn't accept gets no AP or Middleware on that Gateway, and one written
-earlier is deleted. The controller logs a warning, and in merge mode the route is left out of the
-merged AP. Things to know:
+earlier is deleted. The controller logs a warning and records a Warning Event
+`AllowlistNotApplied` on the route, and in merge mode the route is left out of the merged AP.
+Things to know:
 
 - The check runs when the route reconciles: on a change to the route or its CIDRs, or the
   periodic resync. Changing a Gateway's `allowedRoutes` or a namespace's labels doesn't trigger
@@ -186,6 +209,81 @@ By default one AP is created per HTTPRoute rule (per path set). Use the
 |---|---|---|
 | absent / `rule` | one per rule | hosts + paths from that rule |
 | `host` | one per route | hosts only, no path restriction |
+
+### Path matches
+
+With `granularity: rule`, each rule's path matches become the paths of its AP:
+
+| HTTPRoute match | AP `to.paths` |
+|---|---|
+| `PathPrefix /` | `/*` |
+| `PathPrefix /api` | `/api`, `/api/*` |
+| `Exact /api` | `/api` |
+| no `path` (e.g. headers or method only) | none: every path, as Gateway API defaults to `PathPrefix /` |
+| `RegularExpression` | **not supported**, see below |
+
+An AuthorizationPolicy can't express regular expressions, so the controller **fails closed**:
+
+- A rule whose matches are all `RegularExpression` gets no AP: its requests are denied to every
+  client. If all rules of the route are like that, it gets one deny-all AP (`127.0.0.2/32`), so
+  the Gateway keeps an ALLOW policy and Istio doesn't allow everything (see
+  [ALLOW-OR semantics](security.md#istio-allow-or-semantics)).
+- A rule that mixes `RegularExpression` with `PathPrefix` or `Exact` matches keeps only the
+  latter: the regex paths are denied.
+- Merge mode does the same per rule.
+
+The route gets a Warning Event `RegexPathNotSupported` listing the rules. Use `PathPrefix` or
+`Exact` matches on allowlisted routes. Before, a regex-only rule got an AP without paths, which
+allowed the route's CIDRs on every path of its hosts, including other routes' paths there.
+Traefik is not affected: its Middleware runs on the route Traefik picked.
+
+### Overlapping paths on one host
+
+Gateway API sends a request to one route: the most specific match (longest path prefix, then
+exact hostname over wildcard, and so on). Istio's policies don't follow that routing: with the
+[ALLOW-OR semantics](security.md#istio-allow-or-semantics), a request is allowed when **any**
+ALLOW policy on the Gateway matches it. So when two routes on the same host have
+nested paths, the broader route's policy also matches the paths of the narrower one:
+
+| HTTPRoute | Path | Allowlist | Policy matches |
+|---|---|---|---|
+| `site` | `PathPrefix /` | everyone | `/*`, so `/admin` too |
+| `admin` | `PathPrefix /admin` | office | `/admin`, `/admin/*` |
+
+Every client allowed on `site` also reaches the `admin` backend: the `admin` allowlist restricts
+nothing. The same happens with `PathPrefix /api` and `/api/admin`, with `granularity: host` on the
+broader route (its policy has no paths at all), with a wildcard hostname next to an exact one
+(`*.example.com` and `shop.example.com`), and between the rules of a merged policy. Traefik is not
+affected: its Middleware runs on the route Traefik picked.
+
+The controller doesn't change the policies for this. They can't follow Gateway API routing
+fully, as routes also match on methods, headers and query parameters, which a policy can't
+express. Instead, when it writes the policies of a route, it compares them with the other ALLOW
+policies it manages on the same Gateway. If one opens the route's paths to addresses outside its
+allowlist, or the route opens another route's paths, it logs a warning and records a Warning Event
+`OverlappingAllowPolicies` on the route:
+
+```
+paths /admin,/admin/* on shop.example.com (gateway ns/gw) of this route are also open to CIDRs
+outside its allowlist, by AuthorizationPolicy ns/gw-site-1a2b3c4d. Istio allows a request when any
+ALLOW policy matches, whatever route serves it: ...
+```
+
+No warning when every address of the broader policy is also in the narrower allowlist. The check
+uses the controller's cache and runs when a route reconciles: a route reconciled before the other
+one existed is warned at its next reconcile. Policies the controller doesn't manage (your own
+ALLOW policies) are not checked.
+
+What to do instead:
+
+- **A hostname per audience**: `shop.example.com` for everyone, `admin.shop.example.com` for the
+  office. Each policy then matches only its own host.
+- **Don't allowlist the broader route**, if it is meant for everyone anyway: without its policy,
+  only the narrower one is left. Note that once a Gateway has any ALLOW policy, Istio denies the
+  requests no ALLOW policy matches, so the broader route's paths are then closed to everyone
+  outside the narrower allowlist.
+- **The same allowlist on both routes**, or one for the broader route whose CIDRs are all inside
+  the narrower route's: then the overlap adds no one.
 
 ### Merge mode
 

@@ -83,6 +83,9 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	log.Debugf("HTTPRoute %s being reconciled. Creating/updating writers...", httproute.GetName())
 
 	parentRefs := gateway.GatewayParentRefs(&httproute)
+	if len(parentRefs) == 0 {
+		notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, "the route has no Gateway parentRef")
+	}
 
 	mergeKey := httproute.Annotations[r.mergeAnnotation()]
 	if mergeKey != "" {
@@ -127,6 +130,10 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	// mergeRefused are the mergeable writers whose merged policy couldn't be written (one with that
 	// name isn't ours): the route keeps its own policies there, see below.
 	mergeRefused := map[string]bool{}
+	// overlaps are the Gateways whose policies are checked for overlapping paths at the end.
+	var overlaps []overlapCheck
+	// regexWarned: the RegexPathNotSupported Event is recorded once per reconcile, not per Gateway.
+	regexWarned := false
 
 	for _, ref := range parentRefs {
 		gatewayNS := httproute.Namespace
@@ -138,7 +145,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			if client.IgnoreNotFound(err) != nil {
 				return ctrl.Result{}, err
 			}
-			log.Infof("gateway %s/%s not found, skipping parentRef", gatewayNS, ref.Name)
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("gateway %s/%s not found", gatewayNS, ref.Name))
 			continue
 		}
 		gwClass := &gatewayApiv1.GatewayClass{}
@@ -146,12 +153,12 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			if client.IgnoreNotFound(err) != nil {
 				return ctrl.Result{}, err
 			}
-			log.Infof("GatewayClass %s not found, skipping parentRef", gateway.Spec.GatewayClassName)
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("GatewayClass %s of gateway %s/%s not found", gateway.Spec.GatewayClassName, gateway.Namespace, gateway.Name))
 			continue
 		}
 		writer, ok := r.L7Writers[string(gwClass.Spec.ControllerName)]
 		if !ok {
-			log.Infof("no L7 writer for controller %s, skipping", gwClass.Spec.ControllerName)
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("controller %s of gateway %s/%s is not supported", gwClass.Spec.ControllerName, gateway.Namespace, gateway.Name))
 			continue
 		}
 		controllerName := string(gwClass.Spec.ControllerName)
@@ -165,8 +172,8 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		}
 		allowed := refusal == ""
 		if !allowed {
-			log.Warnf("HTTPRoute %s/%s is not attached to gateway %s/%s, %s: no policy for it on this gateway",
-				httproute.Namespace, httproute.GetName(), gateway.Namespace, gateway.Name, refusal)
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("not attached to gateway %s/%s, %s: no policy for it on this gateway",
+				gateway.Namespace, gateway.Name, refusal))
 		}
 
 		// Mergeable writers (e.g. Istio) with a merge annotation share one AP across the group.
@@ -180,6 +187,9 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			}
 			if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, err); err != nil {
 				return ctrl.Result{}, err
+			}
+			if or, ok := writer.(writers.OverlapReporter); ok && err == nil {
+				overlaps = append(overlaps, overlapCheck{reporter: or, writer: writer, gateway: gateway})
 			}
 			continue
 		}
@@ -213,30 +223,74 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			}
 		}
 
+		// The rules written below, for the overlap check: the cache may not have them yet.
+		check := overlapCheck{writer: writer, gateway: gateway, replaceMine: true}
+		check.reporter, _ = writer.(writers.OverlapReporter)
+		addRules := func(paths []string) {
+			if check.reporter != nil && len(allowedIps) > 0 && len(hostnames) > 0 {
+				check.fresh = append(check.fresh, check.reporter.RulesFor("", allowedIps, hostnames, paths)...)
+			}
+		}
+
 		switch granularity {
 		case "host":
 			// One policy per route, host-matched, no path restriction.
 			if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
 				return ctrl.Result{}, err
 			}
+			addRules(nil)
 			log.Debugf("policy (host) created/updated for HTTPRoute %s → gateway %s/%s", httproute.GetName(), gateway.Namespace, gateway.Name)
 		default:
-			// granularity=rule (default): one policy per HTTPRoute rule.
+			// granularity=rule (default): one policy per HTTPRoute rule. A writer that can't
+			// express regex paths gets none for a rule matching only by them: a policy without
+			// paths would allow the route's CIDRs on every path of its hosts.
+			regexFilter, _ := writer.(writers.RegexPathFilter)
+			var regexRules []int
+			regexOnly := 0
 			for ruleIdx, paths := range rulePaths {
+				if regexFilter != nil {
+					regex, only := regexFilter.RegexPaths(httproute.Spec.Rules[ruleIdx].Matches)
+					if regex {
+						regexRules = append(regexRules, ruleIdx)
+					}
+					if only {
+						regexOnly++
+						continue
+					}
+				}
 				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, paths)); err != nil {
 					return ctrl.Result{}, err
 				}
+				addRules(paths)
 				log.Debugf("policy (rule) created/updated for HTTPRoute %s rule %d → gateway %s/%s", httproute.GetName(), ruleIdx, gateway.Namespace, gateway.Name)
+			}
+			// Only regex rules: no policy at all would leave the Gateway without an ALLOW policy
+			// if it is the only route, and Istio then allows every request. A deny-all one closes
+			// them (see docs/security.md#istio-allow-or-semantics).
+			if regexOnly > 0 && regexOnly == len(rulePaths) {
+				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, []string{resolvers.DenyAllCIDR}, hostnames, nil)); err != nil {
+					return ctrl.Result{}, err
+				}
+			}
+			if len(regexRules) > 0 && !regexWarned {
+				regexWarned = true
+				msg := writers.RegexPathNote(regexRules)
+				log.Warnf("HTTPRoute %s/%s: %s", httproute.Namespace, httproute.Name, msg)
+				r.CidrResolver.WarningEvent(&httproute, writers.RegexPathNotSupportedReason, "WritePolicy", msg)
 			}
 			// Fallback: HTTPRoute with no rules — single policy, no path restriction.
 			if len(rulePaths) == 0 {
 				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
 					return ctrl.Result{}, err
 				}
+				addRules(nil)
 				log.Debugf("policy (rule/fallback) created/updated for HTTPRoute %s → gateway %s/%s", httproute.GetName(), gateway.Namespace, gateway.Name)
 			}
 		}
 		invokedWriters[controllerName] = struct{}{}
+		if check.reporter != nil {
+			overlaps = append(overlaps, check)
+		}
 	}
 
 	// A route in a merge group is in the merged policies now: its own policies, from before it
@@ -298,6 +352,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		}
 	}
 
+	r.warnOverlaps(ctx, &httproute, mergeKey, overlaps)
 	return ctrl.Result{}, nil
 }
 
