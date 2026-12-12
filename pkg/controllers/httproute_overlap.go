@@ -18,6 +18,11 @@ const overlappingPoliciesReason = "OverlappingAllowPolicies"
 // maxOverlapNotes caps the overlaps listed in one warning; the rest are counted.
 const maxOverlapNotes = 3
 
+// overlapLookups bounds the prefix lookups of one overlap check, a few hundred milliseconds. The
+// check only warns: past the budget it stops, so it never holds the reconcile worker. A var, so
+// tests can lower it.
+var overlapLookups = 5_000_000
+
 // overlapCheck is a Gateway whose ALLOW policies are checked for overlapping paths at the end of a
 // reconcile.
 type overlapCheck struct {
@@ -36,30 +41,54 @@ type overlapCheck struct {
 // round. Istio allows a request when any ALLOW policy matches, so with a route for "/" open to
 // everyone, the allowlist of a route for "/admin" on the same host restricts nothing. Nothing is
 // changed: the policies cannot follow Gateway API routing (see docs/gateway-api.md). Reads the
-// cache only, and never fails the reconcile.
+// cache only, and never fails the reconcile. Each rule's CIDRs are parsed once, the same rule is
+// compared once, and the work is bounded by overlapLookups: past it the check stops with a debug
+// line, keeping the overlaps found so far.
 func (r *HTTPRouteAllowlistingReconciler) warnOverlaps(ctx context.Context, route *gatewayApiv1.HTTPRoute, mergeKey string, checks []overlapCheck) {
 	var notes []string
+	budget := writers.NewOverlapBudget(ctx, overlapLookups)
+checks:
 	for _, check := range checks {
 		managed, err := check.writer.ListManaged(ctx, r.managedByValue())
 		if err != nil {
 			log.DefaultLogger.WithContext(ctx).Debugf("overlap check of HTTPRoute %s/%s skipped: %v", route.Namespace, route.Name, err)
 			continue
 		}
-		rules := slices.Clone(check.fresh)
+		var rules []writers.PreparedRule
+		seen := map[string]bool{}
+		add := func(rule writers.AllowRule) {
+			prepared := writers.PrepareRule(rule)
+			// The same rule twice gives the same notes: 16 rules of a route with the same
+			// CIDRs, hosts and paths are compared once.
+			if key := prepared.Key(); !seen[key] {
+				seen[key] = true
+				rules = append(rules, prepared)
+			}
+		}
+		for _, rule := range check.fresh {
+			add(rule)
+		}
 		for _, obj := range managed {
 			for _, rule := range check.reporter.AllowRules(obj, check.gateway, route, mergeKey) {
 				if rule.Mine && check.replaceMine {
 					continue
 				}
-				rules = append(rules, rule)
+				add(rule)
 			}
 		}
 		for i, broad := range rules {
 			for j, narrow := range rules {
-				if i == j || (!broad.Mine && !narrow.Mine) || !writers.Bypasses(broad, narrow) {
+				if i == j || (!broad.Mine && !narrow.Mine) {
 					continue
 				}
-				notes = append(notes, overlapNote(broad, narrow, check.gateway))
+				bypasses, ok := broad.Bypasses(narrow, budget)
+				if !ok {
+					log.DefaultLogger.WithContext(ctx).Debugf("overlap check of HTTPRoute %s/%s stopped: more than %d prefix lookups, or the reconcile ended; %d overlaps found so far", route.Namespace, route.Name, overlapLookups, len(notes))
+					break checks
+				}
+				if bypasses {
+					notes = append(notes, overlapNote(broad.AllowRule, narrow.AllowRule, check.gateway))
+				}
 			}
 		}
 	}

@@ -272,7 +272,9 @@ ALLOW policy matches, whatever route serves it: ...
 No warning when every address of the broader policy is also in the narrower allowlist. The check
 uses the controller's cache and runs when a route reconciles: a route reconciled before the other
 one existed is warned at its next reconcile. Policies the controller doesn't manage (your own
-ALLOW policies) are not checked.
+ALLOW policies) are not checked. The check only warns, so its work is limited: with very large
+allowlists on one Gateway it can stop early, with a debug line in the log
+(`overlap check of HTTPRoute … stopped`), and then warns only about what it found by then.
 
 What to do instead:
 
