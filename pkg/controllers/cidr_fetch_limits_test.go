@@ -330,6 +330,69 @@ func TestCELListConcatenationIsCharged(t *testing.T) {
 	})
 }
 
+// TestCELStringCopiesAreCharged verifies that the cost limit sees the concatenation of strings and
+// of bytes, and the conversion of one into the other, when their types are only known when the
+// expression runs. cel-go charges 1 for them then, whatever the lengths, so a string doubled 30
+// times cost a few hundred and took gigabytes: more than the pod has.
+func TestCELStringCopiesAreCharged(t *testing.T) {
+	// 22 steps, not 30: it is over the limit after 20, and should the charge be lost again this
+	// fails with a string of 36 MiB instead of taking the machine down.
+	doubled := strings.Repeat(`.map(a, a + a)`, 22) + `[0]`
+
+	// A string of 100,000 bytes and a list of 2,000 entries: a copy of the string for each entry
+	// is 200 MB.
+	var feed strings.Builder
+	fmt.Fprintf(&feed, "big: %s\nlist:\n", strings.Repeat("a", 100_000))
+	for i := 0; i < 2000; i++ {
+		fmt.Fprintf(&feed, "- eu-west-%d\n", i)
+	}
+
+	for name, tc := range map[string]struct{ body, cel string }{
+		// data is a map here, so data.s can be anything: a + a is only known to be one of strings
+		// when it runs.
+		"a string doubled at each step":           {`{"s": "192.0.2.1"}`, `[data.s]` + doubled},
+		"bytes doubled at each step":              {`{"s": "192.0.2.1"}`, `[dyn(bytes(data.s))]` + doubled},
+		"a long string added to each entry":       {feed.String(), `data.list.map(e, data.big + e)`},
+		"a long string made bytes for each entry": {feed.String(), `data.list.map(e, bytes(data.big))`},
+		"long bytes made a string for each entry": {feed.String(), `[dyn(bytes(data.big))].map(b, data.list.map(e, string(b)))[0]`},
+	} {
+		t.Run(name+" is aborted by the cost limit", func(t *testing.T) {
+			_, err := applyProcessorWithCostLimit(strings.NewReader(tc.body), ipamv1alpha1.Processing{CEL: tc.cel}, defaultCELCostLimit)
+			require.Error(t, err)
+			assert.Equal(t, "failed to evaluate CEL expression: cost limit exceeded", err.Error())
+		})
+	}
+
+	t.Run("a concatenation costs a tenth of the bytes it copies", func(t *testing.T) {
+		body := fmt.Sprintf(`{"a": %q, "b": %q}`, strings.Repeat("a", 100), strings.Repeat("b", 100))
+		// Without the strings' lengths this costs less than 10.
+		_, err := applyProcessorWithCostLimit(strings.NewReader(body), ipamv1alpha1.Processing{CEL: `data.a + data.b`}, 15)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cost limit")
+
+		got, err := applyProcessorWithCostLimit(strings.NewReader(body), ipamv1alpha1.Processing{CEL: `data.a + data.b`}, 30)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Len(t, got[0], 200)
+	})
+
+	t.Run("building CIDRs from their parts over a real-size feed stays within the default limit", func(t *testing.T) {
+		// ~10,000 prefixes given as an address and a length.
+		var b strings.Builder
+		b.WriteString("prefixes:\n")
+		for i := 0; i < 10000; i++ {
+			fmt.Fprintf(&b, "- ip: 10.%d.%d.0\n  len: 24\n", i/256, i%256)
+		}
+		got, err := applyProcessorWithCostLimit(strings.NewReader(b.String()), ipamv1alpha1.Processing{
+			CEL: `data.prefixes.map(p, p.ip + "/" + string(p.len))`,
+		}, defaultCELCostLimit)
+		require.NoError(t, err)
+		require.Len(t, got, 10000)
+		assert.Equal(t, "10.0.0.0/24", got[0])
+		assert.Equal(t, "10.39.15.0/24", got[9999])
+	})
+}
+
 // TestCELEvalDuration verifies that an evaluation the cost limit does not stop is stopped by its
 // deadline (see maxCELEvalDuration).
 func TestCELEvalDuration(t *testing.T) {

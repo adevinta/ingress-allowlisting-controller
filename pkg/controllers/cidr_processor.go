@@ -15,7 +15,10 @@ import (
 	"time"
 
 	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/common"
+	celcost "cel.dev/cel-go/common/cost"
 	"cel.dev/cel-go/common/operators"
+	"cel.dev/cel-go/common/overloads"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/common/types/ref"
 	"cel.dev/cel-go/common/types/traits"
@@ -74,9 +77,9 @@ const (
 type listConcatCost struct{}
 
 // CallCost implements interpreter.ActualCostEstimator. It returns nil for every call that is not a
-// list concatenation, which leaves the call to cel-go's own estimate. The call is recognised by
-// the function and the values, not by its overload: data is dynamically typed, so the type checker
-// often can't tell that a + is one of lists.
+// list concatenation, which leaves the call to stringCopyCost (see celCallCost) and then to cel-go's
+// own estimate. The call is recognised by the function and the values, not by its overload: data
+// is dynamically typed, so the type checker often can't tell that a + is one of lists.
 func (listConcatCost) CallCost(function, _ string, args []ref.Val, result ref.Val) *uint64 {
 	if function != operators.Add || len(args) != 2 {
 		return nil
@@ -107,6 +110,78 @@ func celListSize(val ref.Val) (uint64, bool) {
 		return 0, false
 	}
 	return uint64(size), true
+}
+
+// celCallCost is the cost estimator of a CEL evaluation: it charges by their values the calls
+// that cel-go charges 1 whatever the sizes, see listConcatCost and stringCopyCost.
+type celCallCost struct{}
+
+// CallCost implements interpreter.ActualCostEstimator. It returns nil for every other call, which
+// leaves the call to cel-go's own estimate.
+func (celCallCost) CallCost(function, overloadID string, args []ref.Val, result ref.Val) *uint64 {
+	if callCost := (listConcatCost{}).CallCost(function, overloadID, args, result); callCost != nil {
+		return callCost
+	}
+	return stringCopyCost(function, args)
+}
+
+// stringCopyCost charges the calls that copy strings and bytes into a new value: a concatenation
+// (a + b) and the conversion of one into the other (bytes(s), string(b)). It returns nil for every
+// other call.
+//
+// cel-go charges these a tenth of the length they copy, but only when the type checker could tell
+// which overload the call is. data is dynamically typed, and so is all that is read from it and
+// what dyn() returns: there the checker can't tell, and the call costs 1 whatever the lengths. So
+// [data.s].map(a, a + a).map(a, a + a)...[0] doubles a string at each step, and 30 steps cost a
+// few hundred for a string 2^30 times as long, which is more memory than the pod has. The same
+// goes for data.list.map(e, bytes(data.s)), which keeps one copy of s for each entry of the list.
+//
+// So the call is recognised by the function and the values, as for the lists, and charged with
+// cel-go's factor. The length is the one in bytes (cel-go counts the characters of a string, and
+// allocates four bytes for each to do so): each unit of cost pays for 10 bytes, and the cost limit
+// bounds what an evaluation copies this way.
+func stringCopyCost(function string, args []ref.Val) *uint64 {
+	var copied uint64
+	switch {
+	case function == operators.Add && len(args) == 2:
+		left, ok := celStringOrBytesLen(args[0])
+		if !ok {
+			return nil
+		}
+		right, ok := celStringOrBytesLen(args[1])
+		if !ok {
+			return nil
+		}
+		copied = left + right
+	case function == overloads.TypeConvertBytes && len(args) == 1:
+		s, isString := args[0].(types.String)
+		if !isString {
+			return nil
+		}
+		copied = uint64(len(s))
+	case function == overloads.TypeConvertString && len(args) == 1:
+		b, isBytes := args[0].(types.Bytes)
+		if !isBytes {
+			return nil
+		}
+		copied = uint64(len(b))
+	default:
+		return nil
+	}
+	callCost := max(celcost.SafeMultiplyByFactor(copied, common.StringTraversalCostFactor), 1)
+	return &callCost
+}
+
+// celStringOrBytesLen returns the length in bytes of a CEL string or bytes value, and false for
+// any other value.
+func celStringOrBytesLen(val ref.Val) (uint64, bool) {
+	switch v := val.(type) {
+	case types.String:
+		return uint64(len(v)), true
+	case types.Bytes:
+		return uint64(len(v)), true
+	}
+	return 0, false
 }
 
 // documentNestedDeeperThan reports whether a decoded document nests maps and lists more than
@@ -330,11 +405,12 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, cel
 			return nil, fmt.Errorf("failed to compile CEL expression: %w", issues.Err())
 		}
 
-		// Create the program. The cost limit counts list concatenations by their size (see
-		// listConcatCost), and the comprehensions look at the deadline of the evaluation.
+		// Create the program. The cost limit counts the concatenations and the copies of strings
+		// by their size (see celCallCost), and the comprehensions look at the deadline of the
+		// evaluation.
 		prg, err := env.Program(ast,
 			cel.CostLimit(celCostLimit),
-			cel.CostTracking(listConcatCost{}),
+			cel.CostTracking(celCallCost{}),
 			cel.InterruptCheckFrequency(celInterruptCheckFrequency),
 		)
 		if err != nil {
