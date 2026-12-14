@@ -21,16 +21,16 @@ import (
 const yamlFailureText = "failed to decode yaml: the response could not be decoded (the details are in the controller log)"
 
 // TestYAMLDecodeErrorDoesNotShowItsCause verifies that the text of a response the decoder refuses
-// is not the text of yaml.v3's error: that can quote the response (a mapping key defined twice, an
-// anchor it doesn't know), and the error text goes into the condition, readable by whoever can
-// read the object. The details stay reachable for the log.
+// is not the text of yaml.v3's error: that can quote the response (an anchor it doesn't know; a key
+// defined twice is refused before, see checkYAMLMappings), and the error text goes into the
+// condition, readable by whoever can read the object. The details stay reachable for the log.
 func TestYAMLDecodeErrorDoesNotShowItsCause(t *testing.T) {
 	const marker = "response-value-123"
 
 	t.Run("the message is fixed, the cause is kept", func(t *testing.T) {
 		for name, body := range map[string]string{
-			"a mapping key defined twice": `{"` + marker + `": 1, "` + marker + `": 2}`,
-			"an unknown anchor":           `a: *` + marker,
+			"an unknown anchor":          `a: *` + marker,
+			"an unknown anchor in a map": `- &a x` + "\n- {a: *" + marker + "}",
 		} {
 			_, err := applyProcessor(strings.NewReader(body), ipamv1alpha1.Processing{})
 			require.Error(t, err, name)
@@ -63,7 +63,7 @@ func TestCIDRsYAMLDecodeFailureIsNotShownInTheCondition(t *testing.T) {
 	const marker = "response-value-123"
 	ctx := context.Background()
 	server := newSourceServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"` + marker + `": 1, "` + marker + `": 2}`))
+		_, _ = w.Write([]byte(`a: *` + marker))
 	}))
 	defer server.Close()
 
