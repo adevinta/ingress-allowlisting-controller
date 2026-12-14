@@ -184,6 +184,29 @@ func celStringOrBytesLen(val ref.Val) (uint64, bool) {
 	return 0, false
 }
 
+// errYAMLAlias refuses a response with a YAML alias (*name). Each alias builds its anchored value
+// again, a !!binary one even base64-decoded into a new string each time, so a response of 1.5 MB
+// with one big value aliased 4,000 times needs gigabytes, after the processing-memory guard's last
+// look. yaml.v3's own check counts aliases, not their size. JSON can't have aliases, and no feed
+// needs them.
+var errYAMLAlias = errors.New("the response uses YAML aliases (*name), which are not accepted")
+
+// yamlHasAlias reports whether the tree of a decoded document has an alias. It walks with an
+// explicit stack, as the tree can be 10,000 levels deep, and doesn't follow aliases: it stops at
+// the first one.
+func yamlHasAlias(root *yaml.Node) bool {
+	stack := []*yaml.Node{root}
+	for len(stack) > 0 {
+		node := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if node.Kind == yaml.AliasNode {
+			return true
+		}
+		stack = append(stack, node.Content...)
+	}
+	return false
+}
+
 // documentNestedDeeperThan reports whether a decoded document nests maps and lists more than
 // limit levels deep. It walks with an explicit stack and stops at the first value over the limit,
 // so no document can overflow the stack or make it run long.
@@ -406,9 +429,17 @@ func processCSV(reader io.Reader, processing ipamv1alpha1.Processing) ([]string,
 
 // processYAMLFormat handles YAML processing with optional CEL expression or JSONPath
 func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, celCostLimit uint64, celTimeout time.Duration) ([]string, error) {
+	// The decoder reads the whole document into this tree first. Values are built from it only
+	// below, after the last read, where the processing-memory guard no longer looks.
+	var root yaml.Node
+	if err := yaml.NewDecoder(reader).Decode(&root); err != nil {
+		return nil, &yamlDecodeError{cause: err}
+	}
+	if yamlHasAlias(&root) {
+		return nil, errYAMLAlias
+	}
 	var data interface{}
-	err := yaml.NewDecoder(reader).Decode(&data)
-	if err != nil {
+	if err := root.Decode(&data); err != nil {
 		return nil, &yamlDecodeError{cause: err}
 	}
 	// The decoder accepts 10,000 levels; no feed needs more than a few (see maxDocumentDepth).
