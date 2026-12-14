@@ -219,6 +219,7 @@ status and the reason is reported in its `UpToDate` condition.
 | Processing memory | 30x the cap, or half the free memory | How much the heap may grow while a response is decoded. See below. Not a flag |
 | Nesting depth | 32 levels | How deeply the decoded response (JSON or YAML) may nest maps and lists. A constant, not a flag |
 | YAML aliases | refused | A response with a YAML alias (`*name`) fails. Anchors (`&name`) that no alias uses are fine. Not a flag |
+| Mapping keys | 1,000 per mapping, no key twice | How many keys one mapping (JSON object) of the response may have, and a key defined twice in one mapping fails. A list of any length is fine. A constant, not a flag |
 | JSONPath expression | one `..`, unions up to 8 | What a `jsonPath` expression may multiply: recursive descent (`..`) at most once, and its unions (`[a,b]`) together at most 8 results per match. Constants, not flags |
 
 Like the breadth guard, these are **guardrails against broken or misbehaving feeds, not a defence
@@ -250,6 +251,13 @@ Key properties:
   aliased 4,000 times needs gigabytes. That happens after the whole body is read, where the
   processing-memory check no longer looks, and the YAML decoder's own check counts aliases, not
   their size. JSON can't have aliases, and no feed needs them: write the values out instead.
+- **Mapping keys.** The YAML decoder compares every key of a mapping with every later one, so its
+  time grows with the square of the keys (40,000 keys took 2.5 seconds, a 5 MiB response of them
+  minutes), and for a key defined many times it keeps an error per pair (2,500 equal keys in 14 KB
+  took 500 MB). A mapping with more than 1,000 keys, or with a key defined twice, is refused
+  before that. Feeds have a few dozen keys per mapping at most: their entries are lists of small
+  mappings, which this doesn't limit. A key defined twice was already refused by the decoder; the
+  condition now says so without quoting the key.
 - **The entry limit protects the status.** The size cap bounds bytes, not entries: 1 MB of
   `- a.b.c.d` lines is about 100,000 CIDRs. The API server refuses an object larger than about
   1.5 MiB, so a status that large would fail every update, and the consumers (Ingress annotations,

@@ -50,6 +50,13 @@ const (
 	// ({.prefixes[*].ip_prefix}{.prefixes[*].ip_prefix}...) returns a thousand times what one does.
 	maxJSONPathBlocks = 8
 
+	// maxMappingKeys is how many keys one mapping (a JSON object) of a response may have. yaml.v3
+	// compares every key of a mapping with every later one: the time grows with the square of the
+	// keys (40,000 took 2.5 seconds), and for equal keys it keeps an error string per pair (2,500
+	// equal keys in 14 KB took 500 MB). Real feeds have a few dozen keys per mapping at most; a
+	// list of 10,000 prefixes is a list, not a mapping, and is not limited by this.
+	maxMappingKeys = 1000
+
 	// maxCELEvalDuration is how long one CEL evaluation may run. The cost limit is what stops an
 	// expensive expression; this is behind it, for the work the cost does not show. A list made by
 	// concatenation (a + b) is a view on its two operands, and cel-go computes its size, and so
@@ -219,6 +226,43 @@ func yamlHasAlias(root *yaml.Node) bool {
 		stack = append(stack, node.Content...)
 	}
 	return false
+}
+
+// errYAMLDuplicateKey refuses a response with a mapping key defined twice. yaml.v3 would refuse it
+// too, but only after building an error for every equal pair, which for many equal keys needs
+// gigabytes, and its error quotes the key, which is the response (see yamlDecodeError).
+var errYAMLDuplicateKey = errors.New("the response has a mapping key defined twice, which is not accepted")
+
+// checkYAMLMappings refuses a mapping with more than maxMappingKeys keys, or with a key defined
+// twice, before yaml.v3 compares its keys pair by pair. Keys are equal as yaml.v3 sees them: the
+// same kind of node and the same text. It walks with an explicit stack, as the tree can be 10,000
+// levels deep, and takes time in proportion to the size of the tree.
+func checkYAMLMappings(root *yaml.Node) error {
+	type key struct {
+		kind  yaml.Kind
+		value string
+	}
+	stack := []*yaml.Node{root}
+	for len(stack) > 0 {
+		node := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		stack = append(stack, node.Content...)
+		if node.Kind != yaml.MappingNode {
+			continue
+		}
+		if keys := len(node.Content) / 2; keys > maxMappingKeys {
+			return fmt.Errorf("the response has a mapping with %d keys, at most %d are accepted", keys, maxMappingKeys)
+		}
+		seen := make(map[key]struct{}, len(node.Content)/2)
+		for i := 0; i < len(node.Content); i += 2 {
+			k := key{node.Content[i].Kind, node.Content[i].Value}
+			if _, found := seen[k]; found {
+				return errYAMLDuplicateKey
+			}
+			seen[k] = struct{}{}
+		}
+	}
+	return nil
 }
 
 // documentNestedDeeperThan reports whether a decoded document nests maps and lists more than
@@ -451,6 +495,9 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, cel
 	}
 	if yamlHasAlias(&root) {
 		return nil, errYAMLAlias
+	}
+	if err := checkYAMLMappings(&root); err != nil {
+		return nil, err
 	}
 	var data interface{}
 	if err := root.Decode(&data); err != nil {

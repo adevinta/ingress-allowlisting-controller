@@ -62,6 +62,11 @@ alias (`*name`) fails its fetch, keeps its last list, and its `UpToDate` conditi
 `the response uses YAML aliases (*name), which are not accepted`. JSON feeds are not affected. If
 you serve a YAML file of your own, write the aliased values out.
 
+**A mapping in a response may have at most 1,000 keys** from the release after v0.5.5. A source
+whose response has a larger mapping (JSON object) fails its fetch and keeps its last list; lists
+of any length are fine. A key defined twice in one mapping was already refused; the condition now
+says `the response has a mapping key defined twice`.
+
 **CEL `matches()` is removed** from the release after v0.5.4. An expression that uses it fails to
 compile: the source keeps its last list, and its `UpToDate` condition says
 `matches() is not available … use startsWith, endsWith or contains`. Find such sources with
