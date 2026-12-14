@@ -68,8 +68,17 @@ keeps its last allowlist and gets a Warning Event `AllowlistTooLarge`. A name gi
 once. Find objects that hit it with
 `kubectl get events -A --field-selector reason=AllowlistTooLarge`.
 
+**JSONPath recursive descent (`..`) is refused** from the release after v0.5.7. A source whose
+`jsonPath` uses `..` fails its fetch, keeps its last list, and its `UpToDate` condition says
+`recursive descent (..) is not supported`. Name the path instead, e.g. `{.prefixes[*].ip_prefix}`
+for AWS (see [cidrs.md](cidrs.md)), or use `cel`. If you need it, an admin can allow it with
+`--cidr-source-jsonpath-recursive-descents=1` (Helm: `cidrSource.jsonPathRecursiveDescents: 1`);
+it needs about 150 bytes of memory per byte of string in a response, so raise the memory limit with
+it. Find such sources with
+`kubectl get cidrs,clustercidrs -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.location.jsonPath}{"\n"}{end}' | grep -F '..'`.
+
 **Routes outside `--httproute-label-selector` lose their policies** from the release after
-v0.5.6. Before, the policies of a route that lost the label were kept when it was the last route of
+v0.5.7. Before, the policies of a route that lost the label were kept when it was the last route of
 a merge group, and after a restart with a new or changed selector, and no longer followed CIDR
 changes. Now the first start after the upgrade deletes them, and removes the Traefik filter of a
 route that lost the label or the annotation. Before upgrading, check that every route that should

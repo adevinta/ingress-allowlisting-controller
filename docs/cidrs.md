@@ -231,7 +231,7 @@ status and the reason is reported in its `UpToDate` condition.
 | Nesting depth | 32 levels | How deeply the decoded response (JSON or YAML) may nest maps and lists. A constant, not a flag |
 | YAML aliases | refused | A response with a YAML alias (`*name`) fails. Anchors (`&name`) that no alias uses are fine. Not a flag |
 | Mapping keys | 1,000 per mapping, no key twice | How many keys one mapping (JSON object) of the response may have, and a key defined twice in one mapping fails. A list of any length is fine. A constant, not a flag |
-| JSONPath expression | one `..`, unions up to 8 | What a `jsonPath` expression may multiply: recursive descent (`..`) at most once, and its unions (`[a,b]`) together at most 8 results per match. Constants, not flags |
+| JSONPath expression | no `..`, unions up to 8 | What a `jsonPath` expression may do: no recursive descent (`..`) unless `--cidr-source-jsonpath-recursive-descents` allows it, and its unions (`[a,b]`) together at most 8 results per match. The union limit is a constant |
 
 Like the breadth guard, these are **guardrails against broken or misbehaving feeds, not a defence
 against a hostile endpoint**. Pointing `location.uri` at a server you do not trust is still a
@@ -247,16 +247,37 @@ Key properties:
   so the cost limit leaves roughly 7x headroom. A nested comprehension over the same feed is
   aborted in well under a second instead of running for minutes.
 - **Nesting depth and JSONPath.** The YAML decoder accepts 10,000 levels, and JSONPath has no cost
-  limit. client-go's recursive descent returns every descendant of every value the step before it
-  returned, so chained `..` grow with the depth of the document to that power (three of them on a
-  document 80 levels deep return 82,160 values), and a repeated union term (`[0,0,0]`) returns the
-  same value several times. A tiny but deeply nested response could therefore exhaust the pod's
-  memory or keep the single reconcile worker busy long past the fetch timeout. So a response nested
-  more than 32 levels is refused before any expression runs (AWS's `ip-ranges.json` is 3 levels
-  deep, GitHub's `/meta` 4), and so is a `jsonPath` with a second `..` or with unions that multiply
-  the results by more than 8. The condition says which; it names the expression, which is the
-  author's own text, never the response. One `..` still works, e.g. `{..ip_prefix}`. For anything
-  else, use `cel`: it has the cost limit. The depth limit applies to CEL too.
+  limit. A repeated union term (`[0,0,0]`) returns the same value several times, and chained
+  unions multiply. So a response nested more than 32 levels is refused before any expression runs
+  (AWS's `ip-ranges.json` is 3 levels deep, GitHub's `/meta` 4), and so is a `jsonPath` with unions
+  that multiply the results by more than 8. The condition says which; it names the expression,
+  which is the author's own text, never the response. For anything more, use `cel`: it has the cost
+  limit. The depth limit applies to CEL too.
+- **No recursive descent (`..`) in JSONPath.** client-go's `..` walks every byte of every string of
+  the response as if it were a list, so `{..ip_prefix}` on a response with one 4 MiB string takes
+  610 MB, within every other limit. An expression with `..` is refused with
+  `recursive descent (..) is not supported`. Name the path instead; for the known feeds it gives the
+  same CIDRs:
+
+  | Feed | `jsonPath` |
+  |---|---|
+  | AWS `ip-ranges.json`, IPv4 | `{.prefixes[*].ip_prefix}` |
+  | AWS, IPv4 and IPv6 | `{.prefixes[*].ip_prefix}{.ipv6_prefixes[*].ipv6_prefix}` |
+  | AWS, one service | `{.prefixes[?(@.service=="CLOUDFRONT")].ip_prefix}` |
+  | CircleCI `ip-ranges-list.json`, all lists | `{.IPRanges.*}` |
+  | A list under one key, e.g. `{"ips": [...]}` | `{.ips}` |
+
+  For a feed whose depth varies, use `cel`.
+
+  **An admin can allow it** with `--cidr-source-jsonpath-recursive-descents` (Helm:
+  `cidrSource.jsonPathRecursiveDescents`): how many `..` one expression may use, from 0, the
+  default, to 3. Then every source in the cluster may use them, so plan the memory for the worst
+  response, not for your feeds:
+  - one `..` needs about **150 bytes of memory per byte of string** in the response: about 750 MB
+    for a 5 MiB response (`maxResponseBytes`), on top of what decoding it takes;
+  - each further `..` multiplies that by the depth of the response (up to 32 levels);
+  - so raise `resources.limits.memory` with it, or lower `maxResponseBytes` (1 MiB: about 150 MB
+    for one `..`). The controller logs a warning at startup when the flag is above 0.
 - **YAML aliases are refused.** Each alias builds its anchored value again, and a `!!binary` value
   is even base64-decoded into a new string each time. So a response of 1.5 MB with one large value
   aliased 4,000 times needs gigabytes. That happens after the whole body is read, where the
@@ -509,6 +530,7 @@ cidrSource:
   maxResponseBytes: 5242880      # raise resources.limits.memory with it (~25-30x)
   celCostLimit: 1000000
   maxEntries: 25000
+  jsonPathRecursiveDescents: 0   # see "No recursive descent"; more needs much more memory
   retryInterval: 5m
   applyDelay: 0s                 # see "Delaying new CIDRs from a source"
   allowlist: []                  # see "Restricting where sources can be fetched from"
@@ -521,7 +543,8 @@ Every key is optional; an unset key keeps the default. Things to know:
 - **They apply only to remote sources.** Inline `spec.cidrs` is never checked, and they do not
   affect how Ingress, Service, NetworkPolicy or Gateway objects consume the result.
 - **Invalid values stop the controller at startup.** A mask outside 1–32 (IPv4) or 1–128 (IPv6),
-  a zero/negative timeout, size, cost limit, entry limit or retry interval, a negative apply delay, or an allowlist entry that is not `scheme://host[:port]`
+  a zero/negative timeout, size, cost limit, entry limit or retry interval, a negative apply delay,
+  a number of recursive descents outside 0–3, or an allowlist entry that is not `scheme://host[:port]`
   (a wildcard, a path, credentials, another scheme, or `http://` without `--cidr-source-allow-insecure-http`) is rejected with a message naming the problem.
   Zero is *not* a way to switch a protection off, and it is not silently replaced by the default.
   The apply delay is the exception: it is off by default, and `0` keeps it off.
@@ -556,6 +579,7 @@ Every key is optional; an unset key keeps the default. Things to know:
 | `--cidr-source-fetch-timeout` | `30s` | Maximum time for fetching one remote source: connect, response headers and reading the body. Processing the response is bounded by the CEL cost limit and the checks on nesting depth and JSONPath, not by this timeout. See [Resource limits](#resource-limits-on-remote-sources). |
 | `--cidr-source-max-response-bytes` | `5242880` | Maximum size of a remote source response body (5 MiB). A larger body fails the fetch; it is never truncated. Decoding may use up to 30x this in memory (see [Resource limits](#resource-limits-on-remote-sources)). |
 | `--cidr-source-cel-cost-limit` | `1000000` | Maximum estimated cost of one CEL expression evaluated on a remote source. |
+| `--cidr-source-jsonpath-recursive-descents` | `0` *(refused)* | How many recursive descents (`..`) a `jsonPath` expression may use, 0 to 3. Each needs about 150 bytes of memory per byte of string in the response, times the depth for each further one: raise the memory limit with it. See [No recursive descent](#resource-limits-on-remote-sources). |
 | `--cidr-source-max-entries` | `25000` | Maximum number of distinct CIDRs one remote source may give. More fail the fetch, and the last-known-good list is kept. See [Resource limits](#resource-limits-on-remote-sources). |
 | `--cidr-source-retry-interval` | `5m` | How soon a failed remote fetch is retried. An object with a shorter `spec.requeueAfter` is retried at that interval instead. See [Retrying a failed fetch](#retrying-a-failed-fetch). |
 | `--cidr-source-apply-delay` | `0` *(off)* | How long a CIDR new to a remote source waits in `status.pending` before it is used, e.g. `24h`. Only additions from the source's response wait: CIDRs the source removes are taken out right away, and `spec.cidrs`, the first list of a new object, and a source changed in the spec (`uri`, `cel`, `jsonPath`, `format`) are used right away. See [Delaying new CIDRs from a source](#delaying-new-cidrs-from-a-source). |

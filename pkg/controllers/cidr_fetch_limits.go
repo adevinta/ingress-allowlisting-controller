@@ -80,6 +80,10 @@ type CIDRSourceOptions struct {
 	CELCostLimit uint64
 	// MaxEntries caps the distinct CIDRs of one fetch; more fail it.
 	MaxEntries int
+	// JSONPathRecursiveDescents is how many recursive descents (..) a jsonPath expression may use,
+	// at most maxJSONPathRecursiveDescents. 0, the default, refuses them: client-go's .. walks
+	// every byte of every string, about 150 bytes of memory per byte of string in the response.
+	JSONPathRecursiveDescents int
 	// RetryInterval is how soon a failed fetch is retried. An object whose spec.requeueAfter is
 	// shorter is retried at that interval instead.
 	RetryInterval time.Duration
@@ -164,6 +168,9 @@ func (o CIDRSourceOptions) Validate() error {
 	}
 	if o.MaxEntries <= 0 {
 		errs = append(errs, fmt.Errorf("max-entries must be positive, got %d", o.MaxEntries))
+	}
+	if o.JSONPathRecursiveDescents < 0 || o.JSONPathRecursiveDescents > maxJSONPathRecursiveDescents {
+		errs = append(errs, fmt.Errorf("jsonpath-recursive-descents must be between 0 and %d, got %d", maxJSONPathRecursiveDescents, o.JSONPathRecursiveDescents))
 	}
 	if o.RetryInterval <= 0 {
 		errs = append(errs, fmt.Errorf("retry-interval must be positive, got %s", o.RetryInterval))
@@ -281,18 +288,19 @@ func fetchLimitTripped(fetchCtx context.Context, err error, opts CIDRSourceOptio
 // at startup, so an operator can always see what a running controller is enforcing.
 func (o CIDRSourceOptions) LogEffective() {
 	setupLog.WithFields(map[string]interface{}{
-		"minMaskIPv4":              o.MinMaskIPv4,
-		"minMaskIPv6":              o.MinMaskIPv6,
-		"fetchTimeout":             o.FetchTimeout.String(),
-		"maxResponseBytes":         o.MaxResponseBytes,
-		"celCostLimit":             o.CELCostLimit,
-		"maxEntries":               o.MaxEntries,
-		"retryInterval":            o.RetryInterval.String(),
-		"applyDelay":               o.ApplyDelay.String(),
-		"allowlist":                o.Allowlist,
-		"allowPrivateDestinations": o.AllowPrivateDestinations,
-		"allowInsecureHTTP":        o.AllowInsecureHTTP,
-		"clusterHeadersNamespace":  o.ClusterHeadersNamespace,
+		"minMaskIPv4":               o.MinMaskIPv4,
+		"minMaskIPv6":               o.MinMaskIPv6,
+		"fetchTimeout":              o.FetchTimeout.String(),
+		"maxResponseBytes":          o.MaxResponseBytes,
+		"celCostLimit":              o.CELCostLimit,
+		"maxEntries":                o.MaxEntries,
+		"jsonPathRecursiveDescents": o.JSONPathRecursiveDescents,
+		"retryInterval":             o.RetryInterval.String(),
+		"applyDelay":                o.ApplyDelay.String(),
+		"allowlist":                 o.Allowlist,
+		"allowPrivateDestinations":  o.AllowPrivateDestinations,
+		"allowInsecureHTTP":         o.AllowInsecureHTTP,
+		"clusterHeadersNamespace":   o.ClusterHeadersNamespace,
 	}).Info("remote CIDR source guardrails")
 	o.warnIfPermissive()
 	warnIfNoMemoryLimit()

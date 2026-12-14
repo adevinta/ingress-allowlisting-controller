@@ -388,7 +388,7 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 	// The size cap bounds the bytes, not what decoding them costs: a body of many tiny values takes
 	// 70-110x its size. The guard stops the decoder when it needs more than the memory budget.
 	guarded := newProcessingMemoryGuard(body, opts.MaxResponseBytes)
-	cidrValues, err := applyProcessorWithCostLimit(guarded, spec.CIDRsSource.Location.Processing, opts.CELCostLimit)
+	cidrValues, err := applyProcessorWithLimits(guarded, spec.CIDRsSource.Location.Processing, processorLimitsFrom(opts))
 	if overflow := capped.exceeded(); overflow != nil {
 		return nil, 0, overflow
 	}
