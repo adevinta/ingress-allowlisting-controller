@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"cel.dev/cel-go/cel"
-	"cel.dev/cel-go/common"
 	celcost "cel.dev/cel-go/common/cost"
 	celenv "cel.dev/cel-go/common/env"
 	"cel.dev/cel-go/common/operators"
@@ -127,7 +126,7 @@ func celListSize(val ref.Val) (uint64, bool) {
 }
 
 // celCallCost is the cost estimator of a CEL evaluation: it charges by their values the calls
-// that cel-go charges 1 whatever the sizes, see listConcatCost and stringCopyCost.
+// that cel-go charges 1 whatever the sizes, see listConcatCost, stringCopyCost and comparisonCost.
 type celCallCost struct{}
 
 // CallCost implements interpreter.ActualCostEstimator. It returns nil for every other call, which
@@ -136,7 +135,10 @@ func (celCallCost) CallCost(function, overloadID string, args []ref.Val, result 
 	if callCost := (listConcatCost{}).CallCost(function, overloadID, args, result); callCost != nil {
 		return callCost
 	}
-	return stringCopyCost(function, args)
+	if callCost := stringCopyCost(function, args); callCost != nil {
+		return callCost
+	}
+	return comparisonCost(function, args)
 }
 
 // stringCopyCost charges the calls that copy strings and bytes into a new value: a concatenation
@@ -153,7 +155,8 @@ func (celCallCost) CallCost(function, overloadID string, args []ref.Val, result 
 // So the call is recognised by the function and the values, as for the lists, and charged with
 // cel-go's factor. The length is the one in bytes (cel-go counts the characters of a string, and
 // allocates four bytes for each to do so): each unit of cost pays for 10 bytes, and the cost limit
-// bounds what an evaluation copies this way.
+// bounds what an evaluation copies this way. A result longer than maxCELStringBytes costs more than
+// any limit, so the evaluation stops there.
 func stringCopyCost(function string, args []ref.Val) *uint64 {
 	var copied uint64
 	switch {
@@ -182,7 +185,11 @@ func stringCopyCost(function string, args []ref.Val) *uint64 {
 	default:
 		return nil
 	}
-	callCost := max(celcost.SafeMultiplyByFactor(copied, common.StringTraversalCostFactor), 1)
+	if copied > maxCELStringBytes {
+		callCost := uint64(tooLongCost)
+		return &callCost
+	}
+	callCost := max(celcost.SafeMultiplyByFactor(copied, celcost.StringTraversalCostFactor), 1)
 	return &callCost
 }
 
@@ -540,6 +547,9 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, lim
 
 	// Prefer CEL if both are specified
 	if processing.CEL != "" {
+		if length, tooLong := longestStringOver(data, maxCELStringBytes); tooLong {
+			return nil, &errCELStringTooLong{where: "the response", length: length}
+		}
 		// Convert Go data to CEL value
 		celData := convertToCELValue(data)
 
@@ -570,6 +580,9 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, lim
 				return nil, fmt.Errorf("failed to compile CEL expression: %w (matches() is not available, as one call can run for hours: use startsWith, endsWith or contains)", issues.Err())
 			}
 			return nil, fmt.Errorf("failed to compile CEL expression: %w", issues.Err())
+		}
+		if err := checkCELLiterals(ast); err != nil {
+			return nil, fmt.Errorf("failed to compile CEL expression: %w", err)
 		}
 
 		// Create the program. The cost limit counts the concatenations and the copies of strings

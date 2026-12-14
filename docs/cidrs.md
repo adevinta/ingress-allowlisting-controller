@@ -100,7 +100,9 @@ spec:
   response body into a `[]string` of CIDRs. It has CEL's standard library without `matches()`:
   one call of a regular expression runs in input length times pattern size, and neither the cost
   limit nor the deadline can stop a single call, so a short expression could hold the controller
-  for hours. Use `startsWith`, `endsWith` or `contains`. A mistake in the expression itself (a
+  for hours. Use `startsWith`, `endsWith` or `contains`. With a `cel` expression, no string may be
+  longer than 4 KiB: in the response, in the expression, or built by it (see
+  [Resource limits](#resource-limits-on-remote-sources)). A mistake in the expression itself (a
   compile error) is shown as it is in the `UpToDate` condition. An expression that fails while running on a
   response is shown there only as `failed to evaluate CEL expression: it failed on the response
   (the details are in the controller log)`, or `…: cost limit exceeded`, because the details can
@@ -225,7 +227,8 @@ status and the reason is reported in its `UpToDate` condition.
 |---|---|---|
 | Fetch timeout | 30 s | Connecting, response headers and reading the body. It does **not** interrupt the processing of a response that is already read: that is bounded by the limits below |
 | Response size | 5 MiB | Bytes read from the response body |
-| CEL cost | 1,000,000 | Estimated cost (roughly: operations) of one CEL evaluation |
+| CEL cost | 1,000,000 | Estimated cost (roughly: operations) of one CEL evaluation. Copies and comparisons of strings are charged by their bytes, a tenth per byte |
+| CEL strings | 4 KiB | The longest string a `cel` expression may work with: in the response, as a literal, or built with `+`, `bytes()` or `string()`. A constant, not a flag |
 | Entries | 25,000 | Distinct CIDRs one source may give, after dropping what isn't a CIDR or IP |
 | Processing memory | 30x the cap, or half the free memory | How much the heap may grow while a response is decoded. See below. Not a flag |
 | Nesting depth | 32 levels | How deeply the decoded response (JSON or YAML) may nest maps and lists. A constant, not a flag |
@@ -253,6 +256,17 @@ Key properties:
   that multiply the results by more than 8. The condition says which; it names the expression,
   which is the author's own text, never the response. For anything more, use `cel`: it has the cost
   limit. The depth limit applies to CEL too.
+- **Strings a CEL expression works with are at most 4 KiB.** Comparing strings (`in`, `==`, `<`)
+  reads them byte by byte, cel-go charges a comparison one entry of the list or 1, and the deadline
+  is only looked at between iterations of a comprehension. So with two strings of 2.4 MB in the
+  response, `data.big2 in data.list.map(x, data.big)` read gigabytes in one call that nothing could
+  interrupt, and 50 of them in a loop ran 25 seconds. Now a response with a longer string fails
+  when a `cel` is set (`the response has a string of N bytes, at most 4096 are accepted with a cel
+  expression`; the text names the length, never the string), so does an expression with a longer
+  literal, and building a longer one stops the evaluation with `cost limit exceeded`. Comparisons
+  are also charged by the bytes they read, a tenth per byte as for copies, so the cost limit
+  bounds how much an expression compares. Real feeds have strings of a few dozen bytes. Without a
+  `cel` (plain YAML, `jsonPath`, CSV), long strings are not limited by this.
 - **No recursive descent (`..`) in JSONPath.** client-go's `..` walks every byte of every string of
   the response as if it were a list, so `{..ip_prefix}` on a response with one 4 MiB string takes
   610 MB, within every other limit. An expression with `..` is refused with
