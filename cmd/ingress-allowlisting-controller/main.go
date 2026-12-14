@@ -184,11 +184,13 @@ func main() {
 		LeaderElectionID:        leaderElectionID,
 	}
 	byObject := map[client.Object]cache.ByObject{}
+	var httpRouteSelector labels.Selector
 	if httpRouteSupportEnabled && httpRouteLabelSelector != "" {
 		selector, err := labels.Parse(httpRouteLabelSelector)
 		if err != nil {
 			setupLog.Fatal(err, "invalid --httproute-label-selector")
 		}
+		httpRouteSelector = selector
 		byObject[&gatewayApiv1.HTTPRoute{}] = cache.ByObject{Label: selector}
 		setupLog.Infof("HTTPRoute informer cache restricted to label selector: %s", httpRouteLabelSelector)
 	}
@@ -226,6 +228,7 @@ func main() {
 		HTTPHeadersEnabled:   httpHeadersEnabled,
 		AnnotationPrefix:     annotationPrefix,
 		CIDRSource:           cidrSource,
+		HTTPRouteSelector:    httpRouteSelector,
 	}); err != nil {
 		setupLog.Fatal(err, "unable to setup controllers")
 	}

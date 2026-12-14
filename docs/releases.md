@@ -68,6 +68,13 @@ keeps its last allowlist and gets a Warning Event `AllowlistTooLarge`. A name gi
 once. Find objects that hit it with
 `kubectl get events -A --field-selector reason=AllowlistTooLarge`.
 
+**Routes outside `--httproute-label-selector` lose their policies** from the release after
+v0.5.6. Before, the policies of a route that lost the label were kept when it was the last route of
+a merge group, and after a restart with a new or changed selector, and no longer followed CIDR
+changes. Now the first start after the upgrade deletes them, and removes the Traefik filter of a
+route that lost the label or the annotation. Before upgrading, check that every route that should
+keep its allowlist has the label.
+
 **A mapping in a response may have at most 1,000 keys** from the release after v0.5.5. A source
 whose response has a larger mapping (JSON object) fails its fetch and keeps its last list; lists
 of any length are fine. A key defined twice in one mapping was already refused; the condition now

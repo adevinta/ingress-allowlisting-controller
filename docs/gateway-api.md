@@ -358,6 +358,15 @@ httproute:
 
 Or: `--httproute-label-selector=ipam.adevinta.com/allowlisting=enabled`.
 
+A route outside the selector is treated like a deleted route: its policies are deleted, and on
+Traefik its `extensionRef` filter is removed. This holds when a route loses the label, for the last
+route of a merge group too, and at startup, when the selector is new or changed: the startup
+cleanup deletes the policies of the routes it no longer selects. Only if the selector matches no
+route at all does the cleanup delete nothing, as with any empty read. Its CIDRs then lose access,
+as when a route loses its allowlist annotation, and if it was the Gateway's last ALLOW policy, Istio
+allows every request to that Gateway again (see
+[ALLOW-OR semantics](security.md#istio-allow-or-semantics)).
+
 The selector only filters what the controller caches: it is not a security boundary. If tenants
 can set the label on their own routes, every tenant can opt in. See
 [security.md](security.md#restricting-which-namespaces-can-attach-to-a-cross-namespace-gateway).

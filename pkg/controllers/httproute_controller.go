@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sync"
 
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	workqueue "k8s.io/client-go/util/workqueue"
@@ -32,11 +33,15 @@ import (
 
 type HTTPRouteAllowlistingReconciler struct {
 	client.Client
-	APIReader    client.Reader // bypasses cache — used by startup cleanup to confirm deletions and for namespace labels
-	Scheme       *runtime.Scheme
-	Prefix       string
-	CidrResolver resolvers.CidrResolver
-	L7Writers    writers.L7WriterRegistry
+	APIReader client.Reader // bypasses cache — used by startup cleanup to confirm deletions and for namespace labels
+	// RouteSelector is --httproute-label-selector, the HTTPRoutes the cache holds. The routes read
+	// from the API (see listRoutesFromAPI) are filtered by it too, so a route outside it counts as
+	// gone everywhere. Nil means every route.
+	RouteSelector labels.Selector
+	Scheme        *runtime.Scheme
+	Prefix        string
+	CidrResolver  resolvers.CidrResolver
+	L7Writers     writers.L7WriterRegistry
 
 	nsLabelsOnce sync.Once
 	nsLabels     *namespaceLabelCache // allowedRoutes namespace selectors, see namespaceLabels()
@@ -385,7 +390,7 @@ func (r *HTTPRouteAllowlistingReconciler) runStartupCleanup(ctx context.Context)
 	log.Infof("Running post-startup orphan cleanup for managed policies")
 
 	allRoutes := &gatewayApiv1.HTTPRouteList{}
-	if err := r.APIReader.List(ctx, allRoutes); err != nil {
+	if err := r.listRoutesFromAPI(ctx, allRoutes); err != nil {
 		log.Errorf("startup cleanup: failed to list HTTPRoutes: %v", err)
 		return
 	}
@@ -429,6 +434,16 @@ func (r *HTTPRouteAllowlistingReconciler) runStartupCleanup(ctx context.Context)
 	}
 }
 
+// listRoutesFromAPI lists the HTTPRoutes from the API, not the cache, to confirm a deletion. It
+// lists only the routes of RouteSelector, as the cache does: a route outside it is not watched, so
+// its policies would keep their last CIDRs, with nothing to update them.
+func (r *HTTPRouteAllowlistingReconciler) listRoutesFromAPI(ctx context.Context, list *gatewayApiv1.HTTPRouteList) error {
+	if r.RouteSelector == nil {
+		return r.APIReader.List(ctx, list)
+	}
+	return r.APIReader.List(ctx, list, client.MatchingLabelsSelector{Selector: r.RouteSelector})
+}
+
 // forgetRoute deletes the policies written for the route namespace/name, which is gone or being
 // deleted, and its metrics series. The merge group it was in is rebuilt by its other members (see
 // mergeSiblingEnqueuer); a merged policy left without members is deleted here.
@@ -448,12 +463,13 @@ func (r *HTTPRouteAllowlistingReconciler) forgetRoute(ctx context.Context, names
 // deleted doesn't count.
 func (r *HTTPRouteAllowlistingReconciler) deleteEmptyMergedPolicies(ctx context.Context) error {
 	var cached, confirmed []gatewayApiv1.HTTPRoute
-	routes := func(reader client.Reader, into *[]gatewayApiv1.HTTPRoute) error {
+	fromCache := func(ctx context.Context, list *gatewayApiv1.HTTPRouteList) error { return r.List(ctx, list) }
+	routes := func(listRoutes func(context.Context, *gatewayApiv1.HTTPRouteList) error, into *[]gatewayApiv1.HTTPRoute) error {
 		if *into != nil {
 			return nil
 		}
 		list := &gatewayApiv1.HTTPRouteList{}
-		if err := reader.List(ctx, list); err != nil {
+		if err := listRoutes(ctx, list); err != nil {
 			return err
 		}
 		*into = []gatewayApiv1.HTTPRoute{}
@@ -476,13 +492,13 @@ func (r *HTTPRouteAllowlistingReconciler) deleteEmptyMergedPolicies(ctx context.
 			if obj.GetLabels()[writers.OwnerNamespaceLabel(r.CidrResolver.AnnotationPrefix)] != writers.MergedOwnerNamespace {
 				continue
 			}
-			if err := routes(r.Client, &cached); err != nil {
+			if err := routes(fromCache, &cached); err != nil {
 				return err
 			}
 			if !writer.IsOrphaned(obj, cached) {
 				continue
 			}
-			if err := routes(r.APIReader, &confirmed); err != nil {
+			if err := routes(r.listRoutesFromAPI, &confirmed); err != nil {
 				return err
 			}
 			if !writer.IsOrphaned(obj, confirmed) {
@@ -571,7 +587,7 @@ func (r *HTTPRouteAllowlistingReconciler) cleanupOrphanedMergedAPs(ctx context.C
 			// Confirm via direct API read before deleting.
 			if confirmed == nil {
 				confirmed = &gatewayApiv1.HTTPRouteList{}
-				if err := r.APIReader.List(ctx, confirmed); err != nil {
+				if err := r.listRoutesFromAPI(ctx, confirmed); err != nil {
 					return err
 				}
 			}
@@ -638,7 +654,7 @@ func (r *HTTPRouteAllowlistingReconciler) reconcileMergedGateway(ctx context.Con
 		// Cache shows no siblings — confirm via direct API read before deleting,
 		// to avoid removing the AP on a dirty cache read (same guard as startup cleanup).
 		confirmed := &gatewayApiv1.HTTPRouteList{}
-		if err := r.APIReader.List(ctx, confirmed); err != nil {
+		if err := r.listRoutesFromAPI(ctx, confirmed); err != nil {
 			return err
 		}
 		for _, route := range confirmed.Items {
