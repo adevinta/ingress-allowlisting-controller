@@ -51,6 +51,11 @@ func (r *NetworkPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 		if errors.Is(err, resolvers.ErrAnnotationNotFound) {
 			return ctrl.Result{}, nil
 		}
+		if errors.Is(err, resolvers.ErrAllowlistTooLarge) {
+			// The resolver logged it and recorded an Event. A retry can't fix it, only editing the
+			// annotation or the CIDRs objects can, which reconciles it again: left as it is.
+			return ctrl.Result{}, nil
+		}
 		if errors.Is(err, ErrMultipleRulesNotSupported) {
 			// A retry can't fix it, only editing the NetworkPolicy can, and that reconciles it again.
 			// So no error (it would be retried forever and count as a controller error): a warning,

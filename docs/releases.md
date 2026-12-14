@@ -62,6 +62,12 @@ alias (`*name`) fails its fetch, keeps its last list, and its `UpToDate` conditi
 `the response uses YAML aliases (*name), which are not accepted`. JSON feeds are not affected. If
 you serve a YAML file of your own, write the aliased values out.
 
+**An allowlist may name at most 64 objects and resolve to at most 50,000 CIDRs** from the
+release after v0.5.6, counting both annotations of an object together. Over either, the object
+keeps its last allowlist and gets a Warning Event `AllowlistTooLarge`. A name given twice counts
+once. Find objects that hit it with
+`kubectl get events -A --field-selector reason=AllowlistTooLarge`.
+
 **A mapping in a response may have at most 1,000 keys** from the release after v0.5.5. A source
 whose response has a larger mapping (JSON object) fails its fetch and keeps its last list; lists
 of any length are fine. A key defined twice in one mapping was already refused; the condition now

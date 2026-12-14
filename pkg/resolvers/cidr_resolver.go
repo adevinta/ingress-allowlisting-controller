@@ -5,11 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	log "github.com/adevinta/go-log-toolkit"
 	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
-	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -132,12 +132,64 @@ func resolveName(ctx context.Context, namespace, name string, resolver cidrResol
 	return ips, false, nil
 }
 
-func getIpsFromAnnotation(ctx context.Context, annotationValue string, resolver cidrResolver, object client.Object, c client.Client, recorder events.EventRecorder, cache *ResolutionCache, groups *[]groupResult) ([]string, error) {
+// MaxAllowlistGroups is how many distinct CIDRs and ClusterCIDRs objects one object's allowlist
+// annotations may name together, and MaxAllowlistCIDRs how many distinct CIDRs they may resolve to.
+// Without them, a name repeated a few thousand times in a 12 KB annotation resolved the same large
+// object again and again, a gigabyte per 300 names, and OOM-killed the controller. Real objects name
+// a few groups (10 at most on the clusters we checked) and a few hundred CIDRs; the full AWS feed is
+// about 18,000.
+const (
+	MaxAllowlistGroups = 64
+	MaxAllowlistCIDRs  = 50_000
+)
+
+// ErrAllowlistTooLarge is an allowlist over MaxAllowlistGroups or MaxAllowlistCIDRs. A retry can't
+// fix it, only editing the annotation or the CIDRs objects can, and that reconciles the object again:
+// the callers leave the object as it is, so it keeps its last allowlist, and don't retry.
+// GetCidrsFromObjectWithCache records a Warning Event AllowlistTooLargeReason on the object.
+var ErrAllowlistTooLarge = errors.New("allowlist too large")
+
+// AllowlistTooLargeReason is the reason of the Warning Event for ErrAllowlistTooLarge.
+const AllowlistTooLargeReason = "AllowlistTooLarge"
+
+// allowlistCollector gathers the CIDRs of an object's annotations: distinct names, counted across
+// both annotations, and distinct CIDRs in a set, so memory follows the size of the result, not the
+// number of names times the size of each group.
+type allowlistCollector struct {
+	names int
+	cidrs map[string]struct{}
+}
+
+func newAllowlistCollector() *allowlistCollector {
+	return &allowlistCollector{cidrs: map[string]struct{}{}}
+}
+
+// sorted is the collected CIDRs, sorted, as util.DedupSorted gives them.
+func (c *allowlistCollector) sorted() []string {
+	out := make([]string, 0, len(c.cidrs))
+	for cidr := range c.cidrs {
+		out = append(out, cidr)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func getIpsFromAnnotation(ctx context.Context, annotationValue string, resolver cidrResolver, object client.Object, c client.Client, recorder events.EventRecorder, cache *ResolutionCache, groups *[]groupResult, collected *allowlistCollector) error {
 	log := log.DefaultLogger.WithContext(ctx)
 	allowNames := strings.Split(annotationValue, ",")
-	var allowedIps []string
+	seenNames := map[string]bool{}
+	found := 0
 	for _, group := range allowNames {
 		trimmedName := strings.TrimSpace(group)
+		// A name given twice resolves to the same CIDRs: resolve it once.
+		if seenNames[trimmedName] {
+			continue
+		}
+		seenNames[trimmedName] = true
+		collected.names++
+		if collected.names > MaxAllowlistGroups {
+			return fmt.Errorf("%w: the allowlist annotations name more than %d distinct CIDRs and ClusterCIDRs objects", ErrAllowlistTooLarge, MaxAllowlistGroups)
+		}
 
 		ipList, notFound, err := resolveName(ctx, object.GetNamespace(), trimmedName, resolver, cache)
 
@@ -147,7 +199,7 @@ func getIpsFromAnnotation(ctx context.Context, annotationValue string, resolver 
 
 		*groups = append(*groups, groupResult{kind: resolver.Kind(), name: trimmedName, missing: err != nil || notFound || len(ipList) == 0})
 		if err != nil {
-			return nil, err
+			return err
 		}
 
 		for _, ip := range ipList {
@@ -156,16 +208,19 @@ func getIpsFromAnnotation(ctx context.Context, annotationValue string, resolver 
 				log.Warnf("Invalid IP range: %s, error: %s, skipping this one", ip, err.Error())
 				continue
 			}
-
-			allowedIps = append(allowedIps, ipNet.String())
+			found++
+			collected.cidrs[ipNet.String()] = struct{}{}
+			if len(collected.cidrs) > MaxAllowlistCIDRs {
+				return fmt.Errorf("%w: the allowlist annotations resolve to more than %d distinct CIDRs", ErrAllowlistTooLarge, MaxAllowlistCIDRs)
+			}
 		}
 	}
 
-	if (len(allowNames) > 0) && len(allowedIps) == 0 {
-		allowedIps = []string{DenyAllCIDR}
+	if (len(allowNames) > 0) && found == 0 {
+		collected.cidrs[DenyAllCIDR] = struct{}{}
 		log.Warnf("No valid CIDRsList object found for '%s'. Check object exists and annotation is comma-separated. %s %s configured to DenyAll", annotationValue, object.GetObjectKind().GroupVersionKind().Kind, object.GetName())
 	}
-	return allowedIps, nil
+	return nil
 }
 
 func (r *NamespacedCIDRResolver) Kind() string          { return "NamespacedCIDRs" }
@@ -266,23 +321,30 @@ func (r *CidrResolver) GetCidrsFromObjectWithCache(ctx context.Context, object c
 	// Written once both annotations are resolved, also when one fails.
 	var groups []groupResult
 	defer func() { recordGroupMetrics(object.GetNamespace(), kind, object.GetName(), groups) }()
-	var allowedIps []string
-	var err error
+	collected := newAllowlistCollector()
 	if okCidrAnnotation {
 		namespacedCIDRResolver := &NamespacedCIDRResolver{Client: r.Client}
-		allowedIps, err = getIpsFromAnnotation(ctx, allowlistedGroups, namespacedCIDRResolver, object, r.Client, r.Recorder, cache, &groups)
-		if err != nil {
-			return []string{}, err
+		if err := getIpsFromAnnotation(ctx, allowlistedGroups, namespacedCIDRResolver, object, r.Client, r.Recorder, cache, &groups, collected); err != nil {
+			return []string{}, r.reportTooLarge(ctx, object, kind, err)
 		}
 	}
-	var allowedClusterIps []string
 	if okClusterCidrAnnotation {
 		clusterCIDRResolver := &ClusterCIDRResolver{Client: r.Client}
-		allowedClusterIps, err = getIpsFromAnnotation(ctx, allowlistedClusterGroups, clusterCIDRResolver, object, r.Client, r.Recorder, cache, &groups)
-		if err != nil {
-			return []string{}, err
+		if err := getIpsFromAnnotation(ctx, allowlistedClusterGroups, clusterCIDRResolver, object, r.Client, r.Recorder, cache, &groups, collected); err != nil {
+			return []string{}, r.reportTooLarge(ctx, object, kind, err)
 		}
-		allowedIps = append(allowedIps, allowedClusterIps...)
 	}
-	return util.DedupSorted(allowedIps), nil
+	return collected.sorted(), nil
+}
+
+// reportTooLarge logs and records a Warning Event for an ErrAllowlistTooLarge, and returns err as
+// it is. Other errors are only returned.
+func (r *CidrResolver) reportTooLarge(ctx context.Context, object client.Object, kind string, err error) error {
+	if !errors.Is(err, ErrAllowlistTooLarge) {
+		return err
+	}
+	msg := fmt.Sprintf("allowlist not updated, it keeps its last CIDRs: %v. Name fewer or smaller CIDRs objects", err)
+	log.DefaultLogger.WithContext(ctx).Warnf("%s %s/%s: %s", kind, object.GetNamespace(), object.GetName(), msg)
+	r.WarningEvent(object, AllowlistTooLargeReason, "LookupAllowListingGroup", msg)
+	return err
 }

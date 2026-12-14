@@ -93,6 +93,7 @@ metadata:
     ipam.adevinta.com/cluster-allowlist-group: office-ips
 ```
 
-The annotation value can be a comma-separated list: `office-ips,partner-ips,cloudfront`.
+The annotation value can be a comma-separated list: `office-ips,partner-ips,cloudfront`, of at
+most 64 objects giving at most 50,000 CIDRs (see [limits](docs/cidrs.md)).
 
 See [CIDRs & ClusterCIDRs](docs/cidrs.md) for namespace-scoped CIDRs, remote HTTP sources, and GitHub-hosted lists.

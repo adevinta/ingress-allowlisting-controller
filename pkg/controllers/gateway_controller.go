@@ -87,6 +87,10 @@ func (r *GatewayAllowlistingReconciler) Reconcile(ctx context.Context, req ctrl.
 		}
 		return ctrl.Result{}, nil
 	}
+	if errors.Is(err, resolvers.ErrAllowlistTooLarge) {
+		// Logged, with an Event, by the resolver; the policy keeps its last CIDRs (see there).
+		return ctrl.Result{}, nil
+	}
 	if err != nil {
 		return ctrl.Result{}, err
 	}
