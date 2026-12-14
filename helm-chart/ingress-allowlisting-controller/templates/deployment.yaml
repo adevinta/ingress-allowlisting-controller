@@ -106,6 +106,9 @@ spec:
 {{- with .maxEntries }}
         - "--cidr-source-max-entries={{ . | int }}"
 {{- end }}
+{{- with .jsonPathRecursiveDescents }}
+        - "--cidr-source-jsonpath-recursive-descents={{ . | int }}"
+{{- end }}
 {{- with .retryInterval }}
         - "--cidr-source-retry-interval={{ . }}"
 {{- end }}

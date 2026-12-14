@@ -34,10 +34,15 @@ import (
 const (
 	// maxDocumentDepth is how deeply a decoded response may nest maps and lists (a scalar is level
 	// 0). Real feeds are shallow (AWS ip-ranges.json is 3 levels deep, GitHub's /meta 4), but the
-	// YAML decoder accepts 10,000, and the work of a JSONPath expression grows with the depth of
-	// the document: client-go's recursive descent copies every descendant up through each level.
-	// A response nested deeper than this is refused before any expression runs on it.
+	// YAML decoder accepts 10,000, and the work of a JSONPath expression and of CEL grows with the
+	// depth of the document. A response nested deeper than this is refused before any expression
+	// runs on it.
 	maxDocumentDepth = 32
+
+	// maxJSONPathRecursiveDescents is the most --cidr-source-jsonpath-recursive-descents may allow.
+	// Each further one visits every descendant of every value the one before returned, so the work
+	// grows with the depth of the document (at most maxDocumentDepth) to that power.
+	maxJSONPathRecursiveDescents = 3
 
 	// maxJSONPathUnionFanout is by how much the unions of a JSONPath expression ([a,b], [0,1,2]) may
 	// multiply the results: the product of their term counts. A union selects each of its terms, so
@@ -306,16 +311,18 @@ func documentNestedDeeperThan(root interface{}, limit int) bool {
 // cost limit nor the fetch timeout (those only cancel network reads), and client-go's evaluator
 // builds every result in memory, so the expression is checked before it runs:
 //
-//   - recursive descent (..) at most once: each one visits every descendant of every value the
-//     step before returned, so chained ones grow with the depth of the document to that power
-//     (three of them on a document 80 levels deep return 82,160 values);
+//   - recursive descent (..) at most allowedDescents times, 0 by default
+//     (--cidr-source-jsonpath-recursive-descents): client-go's walks every byte of every string as if
+//     it were a list, with two reflect.Values each, so a 4 MiB string takes 610 MB, whatever the
+//     document's size and depth, and each further one multiplies that by the depth. A path naming
+//     the levels ({.prefixes[*].ip_prefix}) or CEL does the same work;
 //   - the unions at most maxJSONPathUnionFanout together, see there;
 //   - at most maxJSONPathBlocks blocks, see there.
 //
 // A document nested deeper than maxDocumentDepth is refused before this, and its size is capped by
-// the response size limit, so what is left is about the size of the document times its depth, for
-// each of the few blocks.
-func checkJSONPathCost(expression string) error {
+// the response size limit, so what is left is about the size of the document, for each of the few
+// blocks.
+func checkJSONPathCost(expression string, allowedDescents int) error {
 	parser, err := jsonpath.Parse("cidrs", expression)
 	if err != nil {
 		return fmt.Errorf("failed to parse jsonpath: %w", err)
@@ -350,8 +357,11 @@ func checkJSONPathCost(expression string) error {
 	}
 	walk(parser.Root)
 
-	if recursions > 1 {
-		return fmt.Errorf("jsonpath: the expression uses recursive descent (..) %d times, at most once is accepted: each one multiplies the work by the depth of the response", recursions)
+	if recursions > allowedDescents {
+		if allowedDescents == 0 {
+			return fmt.Errorf("jsonpath: recursive descent (..) is not supported, as it walks every byte of every string of the response: name the path, e.g. {.prefixes[*].ip_prefix}, or use cel")
+		}
+		return fmt.Errorf("jsonpath: the expression uses recursive descent (..) %d times, at most %d is accepted: each one multiplies the work by the depth of the response", recursions, allowedDescents)
 	}
 	if fanout > maxJSONPathUnionFanout {
 		return fmt.Errorf("jsonpath: the unions of the expression multiply the results by %d or more, at most %d is accepted", fanout, maxJSONPathUnionFanout)
@@ -434,9 +444,28 @@ func applyProcessorWithCostLimit(reader io.Reader, processing ipamv1alpha1.Proce
 	return applyProcessorWithCELLimits(reader, processing, celCostLimit, maxCELEvalDuration)
 }
 
+// processorLimits are what processing a response may cost.
+type processorLimits struct {
+	celCostLimit uint64        // see CIDRSourceOptions.CELCostLimit
+	celTimeout   time.Duration // see maxCELEvalDuration
+	// jsonPathDescents is how many recursive descents (..) a JSONPath expression may use, see
+	// CIDRSourceOptions.JSONPathRecursiveDescents.
+	jsonPathDescents int
+}
+
+// processorLimitsFrom are the limits opts sets for processing a response.
+func processorLimitsFrom(opts CIDRSourceOptions) processorLimits {
+	return processorLimits{celCostLimit: opts.CELCostLimit, celTimeout: maxCELEvalDuration, jsonPathDescents: opts.JSONPathRecursiveDescents}
+}
+
 // applyProcessorWithCELLimits is applyProcessorWithCostLimit with an explicit cap on the duration
 // of a CEL evaluation too (see maxCELEvalDuration).
 func applyProcessorWithCELLimits(reader io.Reader, processing ipamv1alpha1.Processing, celCostLimit uint64, celTimeout time.Duration) ([]string, error) {
+	return applyProcessorWithLimits(reader, processing, processorLimits{celCostLimit: celCostLimit, celTimeout: celTimeout})
+}
+
+// applyProcessorWithLimits converts the response to CIDRs, within limits.
+func applyProcessorWithLimits(reader io.Reader, processing ipamv1alpha1.Processing, limits processorLimits) ([]string, error) {
 	// Default to YAML format if not specified (backward compatibility)
 	format := processing.Format
 	if format == "" {
@@ -449,7 +478,7 @@ func applyProcessorWithCELLimits(reader io.Reader, processing ipamv1alpha1.Proce
 		return processCSV(reader, processing)
 	// Handle YAML format (existing logic)
 	case ipamv1alpha1.YAML:
-		return processYAMLFormat(reader, processing, celCostLimit, celTimeout)
+		return processYAMLFormat(reader, processing, limits)
 	default:
 		return nil, fmt.Errorf("unsupported format: %s", format)
 	}
@@ -485,8 +514,9 @@ func processCSV(reader io.Reader, processing ipamv1alpha1.Processing) ([]string,
 	return cidrValues, nil
 }
 
-// processYAMLFormat handles YAML processing with optional CEL expression or JSONPath
-func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, celCostLimit uint64, celTimeout time.Duration) ([]string, error) {
+// processYAMLFormat handles YAML processing with optional CEL expression or JSONPath, within limits.
+func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, limits processorLimits) ([]string, error) {
+	celCostLimit, celTimeout := limits.celCostLimit, limits.celTimeout
 	// The decoder reads the whole document into this tree first. Values are built from it only
 	// below, after the last read, where the processing-memory guard no longer looks.
 	var root yaml.Node
@@ -580,7 +610,7 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, cel
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse jsonpath: %w", err)
 		}
-		if err := checkJSONPathCost(processing.JSONPath); err != nil {
+		if err := checkJSONPathCost(processing.JSONPath, limits.jsonPathDescents); err != nil {
 			return nil, err
 		}
 

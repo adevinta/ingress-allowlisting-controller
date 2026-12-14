@@ -430,7 +430,7 @@ allowlist update in the cluster, or exhaust the pod's memory. The controller the
 **30 s timeout** to connecting and reading the response, a **5 MiB cap** on the response body, a
 **cost limit** on CEL evaluation, and, because a JSONPath expression has no cost limit and the
 timeout doesn't interrupt processing, a **depth limit of 32** on the response and checks on the
-expression (recursive descent `..` at most once, bounded unions). A **memory guard** covers what
+expression (no recursive descent `..` unless an admin allows it, bounded unions). A **memory guard** covers what
 the size cap can't: a 5 MiB body of tiny values (`[[],[],…]`) grows the heap by about 500 MiB, so
 the decoder stops when processing needs more than 30 times the cap, or half of the memory still
 free under `GOMEMLIMIT` (set by the chart from the container's limit), whichever is smaller. It

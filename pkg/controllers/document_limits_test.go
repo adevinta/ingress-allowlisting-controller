@@ -57,7 +57,7 @@ func TestProcessorRefusesDeepResponses(t *testing.T) {
 	for name, processing := range map[string]ipamv1alpha1.Processing{
 		"no expression": {},
 		"cel":           {CEL: `["10.0.0.0/8"]`},
-		"jsonpath":      {JSONPath: `{..a}`},
+		"jsonpath":      {JSONPath: `{.a}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := applyProcessor(strings.NewReader(nestedJSON(maxDocumentDepth+1)), processing)
@@ -84,28 +84,28 @@ func TestCheckJSONPathCost(t *testing.T) {
 		`{.prefixes[*].ip_prefix}`,
 		`{.prefixes[?(@.service == 'EC2')].ip_prefix}`,
 		`{.ips}`,
-		`{..ip_prefix}`,          // one recursive descent: linear in the document
-		`{.a[0,1]}`,              // a union of 2
-		`{.a['x','y'].b}`,        // field names in a union
-		`{[0,1,2,3,4,5,6,7]}`,    // 8 terms: the limit
-		`{[0,1][0,1][0,1]}`,      // 2 x 2 x 2 = 8: the limit
-		`{.a[1:3]}`,              // a slice is not a union
-		`{.a[*].b[*].c}`,         // wildcards don't repeat their matches
-		`{..a[?(@.b == 'x')].c}`, // a filter without a second descent
-		`{.a}{.b}`,               // several blocks add up, they don't multiply
+		`{.a[0,1]}`,           // a union of 2
+		`{.a['x','y'].b}`,     // field names in a union
+		`{[0,1,2,3,4,5,6,7]}`, // 8 terms: the limit
+		`{[0,1][0,1][0,1]}`,   // 2 x 2 x 2 = 8: the limit
+		`{.a[1:3]}`,           // a slice is not a union
+		`{.a[*].b[*].c}`,      // wildcards don't repeat their matches
+		`{.a}{.b}`,            // several blocks add up, they don't multiply
 		// range and end are blocks too, so 3 of them; then 8 blocks: the limit
 		`{range .items[*]}{.cidr}{end}`,
 		strings.Repeat(`{.a}`, maxJSONPathBlocks),
 	}
 	for _, expression := range accepted {
-		assert.NoError(t, checkJSONPathCost(expression), expression)
+		assert.NoError(t, checkJSONPathCost(expression, 0), expression)
 	}
 
 	rejected := map[string]string{
-		`{..a..a}`:       "recursive descent (..) 2 times",
-		`{..a..a..a}`:    "recursive descent (..) 3 times",
-		`{..a}{..b}`:     "recursive descent (..) 2 times", // conservative: counted over the whole expression
-		`{..a[?(@..b)]}`: "recursive descent (..) 2 times", // a second one inside a filter runs for every element
+		`{..ip_prefix}`:          "recursive descent (..) is not supported",
+		`{..a[?(@.b == 'x')].c}`: "recursive descent (..) is not supported",
+		`{.prefixes..ip_prefix}`: "recursive descent (..) is not supported", // not only at the start
+		`{.a}{..b}`:              "recursive descent (..) is not supported", // in any block
+		`{.a[?(@..b == 'x')]}`:   "recursive descent (..) is not supported", // inside a filter too
+		`{..a..a..a}`:            "recursive descent (..) is not supported",
 		// The product stops growing once it is over the limit, so it is reported as "N or more".
 		`{[0,0,0][0,0,0][0,0,0]}`:       "multiply the results by 9 or more",
 		`{[0,1,2,3,4,5,6,7,8]}`:         "multiply the results by 9 or more",
@@ -119,13 +119,13 @@ func TestCheckJSONPathCost(t *testing.T) {
 		`{range .a[*]}{.b}{.b}{.b}{.b}{.b}{.b}{.b}{.b}{end}`: "the expression has 10 blocks",
 	}
 	for expression, want := range rejected {
-		err := checkJSONPathCost(expression)
+		err := checkJSONPathCost(expression, 0)
 		require.Error(t, err, expression)
 		assert.Contains(t, err.Error(), want, expression)
 	}
 
-	assert.ErrorContains(t, checkJSONPathCost(`{.a[`), "failed to parse jsonpath", "a syntax error is reported as before")
-	assert.ErrorContains(t, checkJSONPathCost(`{.a[?(@.b == 'x' && @.c == 'y')]}`), "failed to parse jsonpath", "&& is not supported by the evaluator")
+	assert.ErrorContains(t, checkJSONPathCost(`{.a[`, 0), "failed to parse jsonpath", "a syntax error is reported as before")
+	assert.ErrorContains(t, checkJSONPathCost(`{.a[?(@.b == 'x' && @.c == 'y')]}`, 0), "failed to parse jsonpath", "&& is not supported by the evaluator")
 }
 
 // TestProcessorRefusesExpensiveJSONPath verifies that the expression is refused before it runs, on
@@ -139,11 +139,6 @@ func TestProcessorRefusesExpensiveJSONPath(t *testing.T) {
 	}
 
 	got, err := applyProcessor(strings.NewReader(`{"x": {"ips": ["10.0.0.0/8", "192.0.2.1"]}, "y": {"ips": ["198.51.100.0/24"]}}`),
-		ipamv1alpha1.Processing{JSONPath: `{..ips[*]}`})
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"10.0.0.0/8", "192.0.2.1", "198.51.100.0/24"}, got, "a single recursive descent keeps working")
-
-	got, err = applyProcessor(strings.NewReader(`{"x": {"ips": ["10.0.0.0/8", "192.0.2.1"]}, "y": {"ips": ["198.51.100.0/24"]}}`),
 		ipamv1alpha1.Processing{JSONPath: `{.x.ips[*]}{.y.ips[*]}`})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"10.0.0.0/8", "192.0.2.1", "198.51.100.0/24"}, got, "a few blocks keep working")
