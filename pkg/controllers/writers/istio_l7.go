@@ -241,17 +241,17 @@ func (w *IstioL7Writer) policyTargetsForRoute(route *gatewayApiv1.HTTPRoute) []p
 			targets = append(targets, target(nil))
 			continue
 		}
-		// granularity=rule (default): one AP per rule, none for a rule matching only by regex
-		// paths. When all rules are, one deny-all AP without paths (see RegexPathFilter).
-		regexOnly := 0
+		// granularity=rule (default): one AP per rule, none for a rule matching only by paths Istio
+		// can't express. When all rules are, one deny-all AP without paths (see UnsupportedPathFilter).
+		unsupportedOnly := 0
 		for _, rule := range route.Spec.Rules {
-			if _, only := regexPaths(rule.Matches); only {
-				regexOnly++
+			if _, only := unsupportedPaths(rule.Matches); only {
+				unsupportedOnly++
 				continue
 			}
 			targets = append(targets, target(w.TranslatePaths(rule.Matches)))
 		}
-		if regexOnly == len(route.Spec.Rules) {
+		if unsupportedOnly == len(route.Spec.Rules) {
 			targets = append(targets, target(nil))
 		}
 	}
@@ -297,11 +297,11 @@ func buildAuthorizationRules(allowedIPs, hostnames, paths []string) []*istioApiS
 // TranslatePaths implements PathTranslator for Istio AuthorizationPolicy path semantics.
 // PathPrefix /chaos → ["/chaos", "/chaos/*"] (exact + glob, covers /chaos and all sub-paths)
 // Exact /chaos     → ["/chaos"]              (passed through unchanged)
-// RegularExpression → skipped                (not supported by Istio AuthorizationPolicy, see RegexPathFilter)
+// RegularExpression, or a value ending in "*" → skipped (Istio can't express them, see UnsupportedPathFilter)
 func (w *IstioL7Writer) TranslatePaths(matches []gatewayApiv1.HTTPRouteMatch) []string {
 	var paths []string
 	for _, match := range matches {
-		if match.Path == nil || match.Path.Value == nil {
+		if match.Path == nil || match.Path.Value == nil || unsupportedPath(match) {
 			continue
 		}
 		v := *match.Path.Value
@@ -318,7 +318,6 @@ func (w *IstioL7Writer) TranslatePaths(matches []gatewayApiv1.HTTPRouteMatch) []
 			}
 		case gatewayApiv1.PathMatchExact:
 			paths = append(paths, v)
-			// RegularExpression: not supported by Istio AP — skip
 		}
 	}
 	return paths

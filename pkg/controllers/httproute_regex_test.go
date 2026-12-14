@@ -26,7 +26,7 @@ type policyRule struct {
 }
 
 // reconcileRegexRoute reconciles route (on Istio gateway ns/gw, CIDRs 0.0.0.0/0) and returns the
-// rules of the policies written, and the RegexPathNotSupported Events.
+// rules of the policies written, and the PathNotSupported Events.
 func reconcileRegexRoute(t *testing.T, route *gatewayApiv1.HTTPRoute) ([]policyRule, []string) {
 	t.Helper()
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(
@@ -46,7 +46,7 @@ func reconcileRegexRoute(t *testing.T, route *gatewayApiv1.HTTPRoute) ([]policyR
 	}
 	var events []string
 	for _, e := range recordedEvents(t, r.CidrResolver) {
-		if strings.Contains(e, "Warning RegexPathNotSupported") {
+		if strings.Contains(e, "Warning PathNotSupported") {
 			events = append(events, e)
 		}
 	}
@@ -74,7 +74,7 @@ func TestReconcileHTTPRouteRegexOnlyFailsClosed(t *testing.T) {
 			require.Len(t, rules, 1)
 			assert.Equal(t, []string{resolvers.DenyAllCIDR}, rules[0].cidrs)
 			if assert.Len(t, events, 1) {
-				assert.Contains(t, events[0], "Istio AuthorizationPolicy does not support RegularExpression path matches: the RegularExpression paths of rules 0 are denied to every client")
+				assert.Contains(t, events[0], "Istio AuthorizationPolicy can't express RegularExpression path matches, nor paths ending in \"*\" (it reads them as a wildcard): those paths of rules 0 are denied to every client")
 			}
 		})
 	}
@@ -104,7 +104,7 @@ func TestReconcileHTTPRouteRegexMixed(t *testing.T) {
 			assert.Equal(t, []string{"0.0.0.0/0"}, rules[0].cidrs)
 			assert.Equal(t, []string{"/api", "/api/*"}, rules[0].paths)
 			if assert.Len(t, events, 1) {
-				assert.Contains(t, events[0], "the RegularExpression paths of rules 0,1 are denied to every client")
+				assert.Contains(t, events[0], "those paths of rules 0,1 are denied to every client")
 			}
 		})
 	}

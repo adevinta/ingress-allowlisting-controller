@@ -227,22 +227,28 @@ With `granularity: rule`, each rule's path matches become the paths of its AP:
 | `PathPrefix /api` | `/api`, `/api/*` |
 | `Exact /api` | `/api` |
 | no `path` (e.g. headers or method only) | none: every path, as Gateway API defaults to `PathPrefix /` |
+| `Exact /a*b`, `PathPrefix /a,b` | `/a*b`; `/a,b`, `/a,b/*`: a `*` in the middle and a `,` are literal |
 | `RegularExpression` | **not supported**, see below |
+| `Exact` or `PathPrefix` ending in `*`, e.g. `/a*` | **not supported**, see below |
 
-An AuthorizationPolicy can't express regular expressions, so the controller **fails closed**:
+An AuthorizationPolicy can't express regular expressions. Nor can it express a path ending in
+`*`: Istio reads that as a prefix, so `Exact /a*`, which Gateway API routes only for the literal
+path `/a*`, would allow `/admin`, `/api` and every other path starting with `/a`. Istio has no
+way to escape the `*`. For both, the controller **fails closed**:
 
-- A rule whose matches are all `RegularExpression` gets no AP: its requests are denied to every
+- A rule whose matches are all of these kinds gets no AP: its requests are denied to every
   client. If all rules of the route are like that, it gets one deny-all AP (`127.0.0.2/32`), so
   the Gateway keeps an ALLOW policy and Istio doesn't allow everything (see
   [ALLOW-OR semantics](security.md#istio-allow-or-semantics)).
-- A rule that mixes `RegularExpression` with `PathPrefix` or `Exact` matches keeps only the
-  latter: the regex paths are denied.
+- A rule that mixes them with other `PathPrefix` or `Exact` matches keeps only the latter: the
+  unsupported paths are denied.
 - Merge mode does the same per rule.
 
-The route gets a Warning Event `RegexPathNotSupported` listing the rules. Use `PathPrefix` or
-`Exact` matches on allowlisted routes. Before, a regex-only rule got an AP without paths, which
-allowed the route's CIDRs on every path of its hosts, including other routes' paths there.
-Traefik is not affected: its Middleware runs on the route Traefik picked.
+The route gets a Warning Event `PathNotSupported` listing the rules. Use `PathPrefix` or `Exact`
+matches without a trailing `*` on allowlisted routes. Before, a regex-only rule got an AP without
+paths, which allowed the route's CIDRs on every path of its hosts, including other routes' paths
+there, and a trailing `*` became a wildcard. Traefik is not affected: its Middleware runs on the
+route Traefik picked.
 
 ### Overlapping paths on one host
 
