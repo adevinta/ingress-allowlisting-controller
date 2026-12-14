@@ -577,29 +577,59 @@ func getHTTPResponseBody(resp *http.Response) (io.Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	var response map[string]interface{}
+	// Only the two keys are decoded: encoding/json skips the other fields without building them.
+	// Decoding all of it into a map took up to 60 times the body, 320 MB for 5 MiB of tiny values,
+	// before the processing-memory guard exists.
+	var response struct {
+		Content  json.RawMessage `json:"content"`
+		Encoding json.RawMessage `json:"encoding"`
+	}
 	if err := json.Unmarshal(body, &response); err != nil {
 		return bytes.NewReader(body), nil // not a JSON object (e.g. a list): nothing to unwrap
 	}
-	content, ok := response["content"]
-	if !ok {
+	if response.Content == nil {
 		return bytes.NewReader(body), nil
 	}
-	contentString, ok := content.(string)
-	if !ok {
-		return nil, fmt.Errorf("failed to decode github response, unexpected content type %T for message", content)
+	var content string
+	if err := json.Unmarshal(response.Content, &content); err != nil || string(bytes.TrimSpace(response.Content)) == "null" {
+		return nil, fmt.Errorf("failed to decode github response, unexpected content type %s for message", jsonKind(response.Content))
 	}
-	switch response["encoding"] {
+	var encoding string
+	if response.Encoding != nil && string(response.Encoding) != "null" {
+		if err := json.Unmarshal(response.Encoding, &encoding); err != nil {
+			return nil, errors.New("unexpected encoding")
+		}
+	}
+	switch encoding {
 	case "base64":
-		decoded, err := base64.StdEncoding.DecodeString(contentString)
+		decoded, err := base64.StdEncoding.DecodeString(content)
 		if err != nil {
 			return nil, fmt.Errorf("failed to decode base64 content: %w", err)
 		}
 		return bytes.NewReader(decoded), nil
-	case "", nil:
-		return strings.NewReader(contentString), nil
+	case "":
+		return strings.NewReader(content), nil
 	default:
 		return nil, errors.New("unexpected encoding")
+	}
+}
+
+// jsonKind names the kind of a JSON value, for an error: never the value, which comes from the
+// response.
+func jsonKind(raw json.RawMessage) string {
+	switch b := bytes.TrimSpace(raw); {
+	case len(b) == 0:
+		return "empty"
+	case b[0] == '{':
+		return "object"
+	case b[0] == '[':
+		return "array"
+	case b[0] == 't' || b[0] == 'f':
+		return "bool"
+	case b[0] == 'n':
+		return "null"
+	default:
+		return "number"
 	}
 }
 
