@@ -210,6 +210,13 @@ By default one AP is created per HTTPRoute rule (per path set). Use the
 | absent / `rule` | one per rule | hosts + paths from that rule |
 | `host` | one per route | hosts only, no path restriction |
 
+The value is matched exactly. Any other value, such as `Host` or `hosts`, counts as `rule`, the
+narrower one, and the route gets a Warning Event `InvalidGranularity` that says so:
+
+```
+granularity "Host" is not "rule" or "host": using "rule", one policy per rule
+```
+
 ### Path matches
 
 With `granularity: rule`, each rule's path matches become the paths of its AP:

@@ -224,7 +224,7 @@ func (w *IstioL7Writer) policyTargetsForRoute(route *gatewayApiv1.HTTPRoute) []p
 	if len(route.Spec.Hostnames) == 0 {
 		return nil
 	}
-	granularity := route.Annotations[GranularityAnnotation(w.annotationPrefix)]
+	granularity, _, _ := RouteGranularity(route, w.annotationPrefix)
 
 	var targets []policyTarget
 	for _, ref := range gateway.GatewayParentRefs(route) {
@@ -237,7 +237,7 @@ func (w *IstioL7Writer) policyTargetsForRoute(route *gatewayApiv1.HTTPRoute) []p
 		}
 
 		// granularity=host, or no rules: one AP without paths.
-		if granularity == "host" || len(route.Spec.Rules) == 0 {
+		if granularity == GranularityHost || len(route.Spec.Rules) == 0 {
 			targets = append(targets, target(nil))
 			continue
 		}

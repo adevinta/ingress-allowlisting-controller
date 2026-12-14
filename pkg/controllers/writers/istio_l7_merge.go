@@ -62,7 +62,6 @@ type mergedTuple struct {
 //  4. Collect all paths from matching tuples into that Operation.
 //  5. Compact `to` operations sharing the same path set into one (merging their host lists).
 func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.Gateway, siblings []*gatewayApiv1.HTTPRoute, mergeKey string) error {
-	granularityAnnotation := GranularityAnnotation(w.annotationPrefix)
 
 	cache := resolvers.NewResolutionCache()
 
@@ -100,8 +99,7 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 		hosts := util.DedupSorted(rawHosts)
 		hostKey := strings.Join(hosts, ",")
 
-		granularity := sibling.Annotations[granularityAnnotation]
-		if granularity == "host" {
+		if granularity, _, _ := RouteGranularity(sibling, w.annotationPrefix); granularity == GranularityHost {
 			tuples = append(tuples, mergedTuple{
 				cidrKey: cidrKey, hostKey: hostKey,
 				cidrs: sortedIPs, hosts: hosts,

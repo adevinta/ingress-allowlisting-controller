@@ -329,7 +329,8 @@ any Secret the controller can read to a host of their choosing. The controller t
 - lets a `CIDRs` object read only from its own namespace, and a `ClusterCIDRs` only from
   `--cluster-cidrs-headers-namespace` (default: the controller's namespace), never `kube-system`
   or another tenant's namespace;
-- **drops the headers on a redirect to another origin**, which Go doesn't do for custom headers.
+- **drops the headers on a redirect to another origin**, which Go doesn't do for custom headers,
+  and never sends `Referer`, which would carry the source URL with its query to the redirect target.
 
 Label only the Secrets meant as headers, or list the header keys in `headersFrom[].keys` so the
 other keys of a shared Secret are not sent. Keep them in namespaces whose writers you trust with

@@ -298,6 +298,9 @@ func newSourceHTTPClient(opts CIDRSourceOptions, origins []allowedOrigin, refHea
 			if err := checkRedirectScheme(req.URL, via, opts.AllowInsecureHTTP); err != nil {
 				return err
 			}
+			// net/http sets Referer to the previous URL, query included, before this hook runs. The
+			// query can hold a credential (?token=...), so no hop gets it.
+			req.Header.Del("Referer")
 			if originOf(req.URL) != originOf(via[0].URL) {
 				for _, k := range refHeaders {
 					req.Header.Del(k)
