@@ -68,6 +68,13 @@ keeps its last allowlist and gets a Warning Event `AllowlistTooLarge`. A name gi
 once. Find objects that hit it with
 `kubectl get events -A --field-selector reason=AllowlistTooLarge`.
 
+**An HTTPRoute path ending in `*` is denied on Istio** from the release after v0.5.10. Istio reads
+a trailing `*` as a wildcard, so `Exact /a*` allowed every path starting with `/a`. Such a path now
+gets no access, as a `RegularExpression` path already did, and the route gets a Warning Event
+`PathNotSupported`. That Event replaces `RegexPathNotSupported`, for both cases: update alerts that
+match the old reason. Find affected routes with
+`kubectl get events -A --field-selector reason=PathNotSupported`.
+
 **A CEL expression works only with strings of at most 4 KiB** from the release after v0.5.9. A
 source with a `cel` whose response has a longer string fails its fetch, keeps its last list, and
 its `UpToDate` condition says `the response has a string of N bytes, at most 4096 are accepted with

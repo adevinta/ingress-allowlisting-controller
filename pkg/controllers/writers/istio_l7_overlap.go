@@ -188,8 +188,8 @@ func (r *PreparedRule) Bypasses(narrow *PreparedRule, budget *OverlapBudget) (by
 	if !r.parse(budget) || !narrow.parse(budget) {
 		return false, false
 	}
-	// The deny-all address lets no client in: a deny-all policy (no CIDRs found, or regex-only
-	// rules) opens nothing. newCIDRSet leaves it out.
+	// The deny-all address lets no client in: a deny-all policy (no CIDRs found, or rules only
+	// with paths Istio can't express) opens nothing. newCIDRSet leaves it out.
 	for _, raw := range r.cidrs.raw {
 		if !budget.spend(1) {
 			return false, false

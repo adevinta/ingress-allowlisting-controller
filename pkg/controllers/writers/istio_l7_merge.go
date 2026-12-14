@@ -117,18 +117,18 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 			})
 			continue
 		}
-		// A rule matching only by regex paths adds nothing: a tuple without paths would allow the
-		// sibling's CIDRs on every path of its hosts. With only such rules, a deny-all tuple keeps
-		// an ALLOW rule on the Gateway (see RegexPathFilter).
-		var regexRules []int
-		regexOnly := 0
+		// A rule matching only by paths Istio can't express (regex, a trailing "*") adds nothing: a
+		// tuple without paths would allow the sibling's CIDRs on every path of its hosts. With only
+		// such rules, a deny-all tuple keeps an ALLOW rule on the Gateway (see UnsupportedPathFilter).
+		var unsupportedRules []int
+		unsupportedOnly := 0
 		for i, rule := range sibling.Spec.Rules {
-			regex, only := regexPaths(rule.Matches)
-			if regex {
-				regexRules = append(regexRules, i)
+			unsupported, only := unsupportedPaths(rule.Matches)
+			if unsupported {
+				unsupportedRules = append(unsupportedRules, i)
 			}
 			if only {
-				regexOnly++
+				unsupportedOnly++
 				continue
 			}
 			paths := util.DedupSorted(w.TranslatePaths(rule.Matches))
@@ -138,17 +138,17 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 				paths: paths,
 			})
 		}
-		if regexOnly == len(sibling.Spec.Rules) {
+		if unsupportedOnly == len(sibling.Spec.Rules) {
 			tuples = append(tuples, mergedTuple{
 				cidrKey: resolvers.DenyAllCIDR, hostKey: hostKey,
 				cidrs: []string{resolvers.DenyAllCIDR}, hosts: hosts,
 				paths: nil,
 			})
 		}
-		if len(regexRules) > 0 {
-			msg := RegexPathNote(regexRules)
+		if len(unsupportedRules) > 0 {
+			msg := UnsupportedPathNote(unsupportedRules)
 			log.DefaultLogger.WithContext(ctx).Warnf("HTTPRoute %s/%s: %s", sibling.Namespace, sibling.Name, msg)
-			w.cidrResolver.WarningEvent(sibling, RegexPathNotSupportedReason, "WritePolicy", msg)
+			w.cidrResolver.WarningEvent(sibling, PathNotSupportedReason, "WritePolicy", msg)
 		}
 	}
 
@@ -305,8 +305,11 @@ func (w *IstioL7Writer) isMergedPolicy(policy *istiosecurityv1.AuthorizationPoli
 }
 
 // mergeTosByPaths compacts `to` operations sharing the same path set into one, merging their host lists.
+// The paths are kept as they are, not joined and split again: Gateway API allows "," in a path, so
+// /app2,/app1 would become two paths, and /x,* a wildcard for every path.
 func mergeTosByPaths(tos []*istioApiSecurityV1.Rule_To) []*istioApiSecurityV1.Rule_To {
 	type group struct {
+		paths []string
 		hosts []string
 	}
 	keys := []string{}
@@ -316,10 +319,11 @@ func mergeTosByPaths(tos []*istioApiSecurityV1.Rule_To) []*istioApiSecurityV1.Ru
 		if to.Operation == nil {
 			continue
 		}
-		pathKey := strings.Join(util.DedupSorted(to.Operation.Paths), ",")
+		paths := util.DedupSorted(to.Operation.Paths)
+		pathKey := strings.Join(paths, "\x00") // no path holds a NUL: Gateway API refuses it
 		g, exists := byPathKey[pathKey]
 		if !exists {
-			g = &group{}
+			g = &group{paths: paths}
 			byPathKey[pathKey] = g
 			keys = append(keys, pathKey)
 		}
@@ -333,8 +337,8 @@ func mergeTosByPaths(tos []*istioApiSecurityV1.Rule_To) []*istioApiSecurityV1.Ru
 		if len(g.hosts) > 0 {
 			op.Hosts = util.DedupSorted(g.hosts)
 		}
-		if pathKey != "" {
-			op.Paths = strings.Split(pathKey, ",")
+		if len(g.paths) > 0 {
+			op.Paths = g.paths
 		}
 		merged = append(merged, &istioApiSecurityV1.Rule_To{Operation: op})
 	}
