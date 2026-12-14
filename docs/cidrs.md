@@ -37,6 +37,17 @@ spec:
 The annotation value can be a comma-separated list of object names:
 `ipam.adevinta.com/cluster-allowlist-group: office-ips,cloudfront,partner-cidrs`
 
+The result is the union of the named objects' CIDRs, sorted and without duplicates. A name given
+twice counts once. Two limits apply to one object, for both annotations together:
+
+- at most **64** distinct CIDRs and ClusterCIDRs objects named;
+- at most **50,000** distinct CIDRs in the result (the full AWS feed has about 18,000).
+
+Over either, the object is left as it is and keeps its last allowlist, which is never emptied.
+It gets a Warning Event `AllowlistTooLarge` that names the limit, and the controller logs a
+warning. Without these limits, one annotation naming a large group a few thousand times needed
+gigabytes, and could OOM-kill the controller. Both are constants, not flags.
+
 ## Status
 
 The controller writes the result to the object's status:

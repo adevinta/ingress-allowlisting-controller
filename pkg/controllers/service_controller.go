@@ -59,6 +59,11 @@ func (r *ServiceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 		if errors.Is(err, resolvers.ErrAnnotationNotFound) {
 			return ctrl.Result{}, nil
 		}
+		if errors.Is(err, resolvers.ErrAllowlistTooLarge) {
+			// The resolver logged it and recorded an Event. A retry can't fix it, only editing the
+			// annotation or the CIDRs objects can, which reconciles it again: left as it is.
+			return ctrl.Result{}, nil
+		}
 		log.Error(err, "Error creating or updating service")
 		return ctrl.Result{}, err
 	}

@@ -182,6 +182,11 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			// Even when this route isn't allowed: the merged AP is rewritten without it.
 			invokedWriters[controllerName] = struct{}{}
 			err := r.reconcileMergedGateway(ctx, &httproute, gateway, mw, mergeKey)
+			if errors.Is(err, resolvers.ErrAllowlistTooLarge) {
+				// A sibling's allowlist is too large: logged, with an Event on that sibling, by the
+				// resolver. The merged policy keeps its last CIDRs until that sibling is fixed.
+				return ctrl.Result{}, nil
+			}
 			if errors.Is(err, writers.ErrPolicyNotManaged) {
 				mergeRefused[controllerName] = true
 			}
@@ -210,6 +215,11 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			}
 			invokedWriters[controllerName] = struct{}{}
 			continue
+		}
+		if errors.Is(cidrErr, resolvers.ErrAllowlistTooLarge) {
+			// Logged, with an Event, by the resolver. The route's policies keep their last CIDRs:
+			// nothing below runs, cleanup included, until the route or its CIDRs change.
+			return ctrl.Result{}, nil
 		}
 		if cidrErr != nil {
 			return ctrl.Result{}, cidrErr
