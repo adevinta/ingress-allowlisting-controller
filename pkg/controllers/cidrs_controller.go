@@ -322,9 +322,16 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 		if err == nil {
 			return
 		}
-		if !reportPolicyDenial(logCtx, err, logFields) {
-			reportLimitTripped(logCtx, ctx, err, opts, logFields)
+		// The log gets the details that the condition leaves out (see fetchTransportError).
+		logged := err
+		var transportErr *fetchTransportError
+		if errors.As(err, &transportErr) {
+			logged = transportErr.cause
 		}
+		if reportPolicyDenial(logCtx, logged, logFields) || reportLimitTripped(logCtx, ctx, logged, opts, logFields) {
+			return
+		}
+		logResponseFailure(logCtx, logFields, err)
 	}()
 
 	req, err := http.NewRequestWithContext(ctx, "GET", spec.CIDRsSource.Location.URI, nil)
@@ -358,7 +365,7 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 	}
 	resp, err := newSourceHTTPClient(opts, origins, slices.Collect(maps.Keys(refHeaders))).Do(req)
 	if err != nil {
-		return nil, 0, redactFetchError(err)
+		return nil, 0, &fetchTransportError{cause: redactFetchError(err), timedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -389,8 +396,7 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 		return nil, 0, overBudget
 	}
 	if err != nil {
-		logResponseFailure(logCtx, logFields, err)
-		return nil, 0, err
+		return nil, 0, err // logged by the deferred function, with the source's fields
 	}
 
 	// Only CIDRs and IPs reach the status; see normalizeExternalCIDRs.

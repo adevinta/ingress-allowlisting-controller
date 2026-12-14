@@ -388,7 +388,7 @@ func TestAllowlistOnRealConnections(t *testing.T) {
 
 		cidrs := reconcileFromServer(t, server.URL, ipamv1alpha1.Processing{}, CIDRSourceOptions{})
 
-		requireFailedKeepingLastGood(t, cidrs, "redirects")
+		requireFailedKeepingLastGood(t, cidrs, "the request failed")
 		assert.LessOrEqual(t, int(hits.Load()), maxSourceRedirects+1)
 	})
 
@@ -553,14 +553,20 @@ func TestRedactURI(t *testing.T) {
 }
 
 // TestFetchErrorInConditionIsRedacted verifies that a failed fetch doesn't put the source's token
-// or password into the status condition: Go's error text contains the URL with its query.
+// or password into the status condition or the log: Go's error text contains the URL with its
+// query. The condition says only that the request failed (see fetchTransportError); the log has
+// Go's error, with the redacted URL.
 func TestFetchErrorInConditionIsRedacted(t *testing.T) {
+	logs := captureLogs(t)
 	cidrs := reconcileFromServer(t, "https://user:pa55w0rd@127.0.0.1:1/feed.json?token=SECRET-TOKEN", ipamv1alpha1.Processing{}, CIDRSourceOptions{})
 
 	require.Len(t, cidrs.Status.Conditions, 1)
 	msg := cidrs.Status.Conditions[0].Message
-	assert.Contains(t, msg, `"https://127.0.0.1:1/feed.json"`, "the redacted URL still says which source failed")
-	assert.NotContains(t, msg, "SECRET-TOKEN")
-	assert.NotContains(t, msg, "pa55w0rd")
-	assert.NotContains(t, msg, "user")
+	assert.Contains(t, msg, "the request failed (the details are in the controller log)")
+	for _, text := range []string{msg, logs.String()} {
+		assert.NotContains(t, text, "SECRET-TOKEN")
+		assert.NotContains(t, text, "pa55w0rd")
+		assert.NotContains(t, text, "user:")
+	}
+	assert.Contains(t, logs.String(), `\"https://127.0.0.1:1/feed.json\"`, "the log has the redacted URL")
 }

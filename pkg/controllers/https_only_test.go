@@ -97,7 +97,7 @@ func TestRedirectToHTTP(t *testing.T) {
 		t.Run(fmt.Sprintf("allow-insecure-http=%v", allowInsecure), func(t *testing.T) {
 			cidrs := reconcileFromServer(t, entry.URL, ipamv1alpha1.Processing{}, CIDRSourceOptions{AllowInsecureHTTP: allowInsecure})
 
-			requireFailedKeepingLastGood(t, cidrs, "plain http source not allowed: redirect from https to "+target.URL)
+			requireFailedKeepingLastGood(t, cidrs, "the request was refused: plain http source not allowed")
 			assert.Zero(t, targetHits.Load())
 		})
 	}

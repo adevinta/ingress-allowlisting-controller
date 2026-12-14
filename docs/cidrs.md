@@ -78,7 +78,13 @@ spec:
         namespace: my-app
 ```
 
-- `uri` — the remote URL to fetch
+- `uri` — the remote URL to fetch. A request that fails (connection, TLS, redirects, the response
+  headers) is shown in the `UpToDate` condition only as `the request failed (the details are in
+  the controller log)`, because Go's error quotes what the target sent: the first line of a
+  service that isn't HTTP, a malformed header, the names of a certificate. Two texts are kept:
+  `the request was refused: <control>` when an access control refused it, and `the request took
+  longer than the fetch timeout`. The controller log has the details, in a warning naming the
+  source
 - `cel` — a [CEL](https://github.com/google/cel-spec) expression that transforms the HTTP
   response body into a `[]string` of CIDRs. A mistake in the expression itself (a compile error)
   is shown as it is in the `UpToDate` condition. An expression that fails while running on a
@@ -446,7 +452,9 @@ someone on the path added.
 Notes:
 
 - The failure is handled like the other guardrails: the object keeps its last-known-good status,
-  the reason appears in its `UpToDate` condition, and the controller logs
+  the reason appears in its `UpToDate` condition (for a refusal while connecting or following a
+  redirect, only which control refused it: not the address a host resolved to, nor where the
+  redirect pointed), and the controller logs
   `…; rejecting external CIDR source: access refused…` with the `guard` field set to
   `cidr-source-allowlist`, `private-destinations` or `insecure-http`.
 - **Proxies.** `HTTP_PROXY`/`HTTPS_PROXY` are still honoured. With a proxy, the destination guard

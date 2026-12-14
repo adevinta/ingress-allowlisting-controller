@@ -122,7 +122,7 @@ func TestFetchTimeout(t *testing.T) {
 	start := time.Now()
 	cidrs := reconcileFromServer(t, server.URL, ipamv1alpha1.Processing{}, opts)
 	assert.Less(t, time.Since(start), 3*time.Second, "reconcile must not wait for the stalled server")
-	requireFailedKeepingLastGood(t, cidrs, "deadline exceeded")
+	requireFailedKeepingLastGood(t, cidrs, "the request took longer than the fetch timeout")
 }
 
 func TestFetchTimeoutWhileBodyStalls(t *testing.T) {

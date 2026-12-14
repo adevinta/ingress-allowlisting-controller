@@ -376,3 +376,34 @@ func redactFetchError(err error) error {
 	}
 	return err
 }
+
+// fetchTransportError is a request to a source that failed: connecting, TLS, redirects, or reading
+// the response headers. Go's errors quote what the peer sent: the first line of a service that
+// isn't HTTP, a malformed header, the names of a certificate, the Location of a redirect; and the
+// destination guard names the address a host resolved to. The error text goes into the UpToDate
+// condition, which anyone who can read the object can read, so Error() says only that the request
+// failed. The cause is for the controller's log (see logResponseFailure, reportPolicyDenial and
+// reportLimitTripped), and is still reachable with errors.As and errors.Is.
+//
+// Two texts are ours and hold nothing of the response, and the author needs them: which access
+// control refused the request (so they ask the admin), and that it hit the fetch timeout.
+type fetchTransportError struct {
+	cause    error
+	timedOut bool
+}
+
+const fetchDetailsInLog = " (the details are in the controller log)"
+
+func (e *fetchTransportError) Error() string {
+	for _, denied := range []error{errSourceNotAllowed, errDestinationNotAllowed, errInsecureSource} {
+		if errors.Is(e.cause, denied) {
+			return "the request was refused: " + denied.Error() + fetchDetailsInLog
+		}
+	}
+	if e.timedOut {
+		return "the request took longer than the fetch timeout" + fetchDetailsInLog
+	}
+	return "the request failed" + fetchDetailsInLog
+}
+
+func (e *fetchTransportError) Unwrap() error { return e.cause }
