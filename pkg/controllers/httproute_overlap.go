@@ -18,10 +18,14 @@ const overlappingPoliciesReason = "OverlappingAllowPolicies"
 // maxOverlapNotes caps the overlaps listed in one warning; the rest are counted.
 const maxOverlapNotes = 3
 
-// overlapLookups bounds the prefix lookups of one overlap check, a few hundred milliseconds. The
-// check only warns: past the budget it stops, so it never holds the reconcile worker. A var, so
-// tests can lower it.
-var overlapLookups = 5_000_000
+// overlapLookups bounds the prefix lookups and parsed CIDRs of one overlap check, a few hundred
+// milliseconds. overlapParsedCIDRs bounds what it keeps in memory, about 25 MB: a few hundred
+// routes of a few CIDRs each are far below both. The check only warns: past either it stops, so it
+// never holds the reconcile worker or takes the pod's memory. Vars, so tests can lower them.
+var (
+	overlapLookups     = 5_000_000
+	overlapParsedCIDRs = 200_000
+)
 
 // overlapCheck is a Gateway whose ALLOW policies are checked for overlapping paths at the end of a
 // reconcile.
@@ -41,12 +45,13 @@ type overlapCheck struct {
 // round. Istio allows a request when any ALLOW policy matches, so with a route for "/" open to
 // everyone, the allowlist of a route for "/admin" on the same host restricts nothing. Nothing is
 // changed: the policies cannot follow Gateway API routing (see docs/gateway-api.md). Reads the
-// cache only, and never fails the reconcile. Each rule's CIDRs are parsed once, the same rule is
-// compared once, and the work is bounded by overlapLookups: past it the check stops with a debug
-// line, keeping the overlaps found so far.
+// cache only, and never fails the reconcile. A rule's CIDRs are parsed only when its hosts and paths
+// overlap a rule it is compared with, and at most once; the same rule is compared once. The work
+// and memory are bounded by overlapLookups and overlapParsedCIDRs: past either the check stops with
+// a debug line, keeping the overlaps found so far.
 func (r *HTTPRouteAllowlistingReconciler) warnOverlaps(ctx context.Context, route *gatewayApiv1.HTTPRoute, mergeKey string, checks []overlapCheck) {
 	var notes []string
-	budget := writers.NewOverlapBudget(ctx, overlapLookups)
+	budget := writers.NewOverlapBudget(ctx, overlapLookups, overlapParsedCIDRs)
 checks:
 	for _, check := range checks {
 		managed, err := check.writer.ListManaged(ctx, r.managedByValue())
@@ -54,9 +59,10 @@ checks:
 			log.DefaultLogger.WithContext(ctx).Debugf("overlap check of HTTPRoute %s/%s skipped: %v", route.Namespace, route.Name, err)
 			continue
 		}
-		var rules []writers.PreparedRule
+		var rules []*writers.PreparedRule
 		seen := map[string]bool{}
 		add := func(rule writers.AllowRule) {
+			// Preparing hashes the CIDRs; they are parsed only when a comparison needs them.
 			prepared := writers.PrepareRule(rule)
 			// The same rule twice gives the same notes: 16 rules of a route with the same
 			// CIDRs, hosts and paths are compared once.
@@ -83,7 +89,7 @@ checks:
 				}
 				bypasses, ok := broad.Bypasses(narrow, budget)
 				if !ok {
-					log.DefaultLogger.WithContext(ctx).Debugf("overlap check of HTTPRoute %s/%s stopped: more than %d prefix lookups, or the reconcile ended; %d overlaps found so far", route.Namespace, route.Name, overlapLookups, len(notes))
+					log.DefaultLogger.WithContext(ctx).Debugf("overlap check of HTTPRoute %s/%s stopped: more than %d prefix lookups or %d parsed CIDRs, or the reconcile ended; %d overlaps found so far", route.Namespace, route.Name, overlapLookups, overlapParsedCIDRs, len(notes))
 					break checks
 				}
 				if bypasses {

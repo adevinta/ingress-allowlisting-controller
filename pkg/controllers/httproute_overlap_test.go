@@ -181,3 +181,17 @@ func TestReconcileHTTPRouteOverlapBudget(t *testing.T) {
 	})
 	assert.Empty(t, recorded["admin"])
 }
+
+// TestReconcileHTTPRouteOverlapParseBudget verifies that a check that would parse more CIDRs than
+// overlapParsedCIDRs stops without a warning and without failing the reconcile.
+func TestReconcileHTTPRouteOverlapParseBudget(t *testing.T) {
+	saved := overlapParsedCIDRs
+	overlapParsedCIDRs = 0
+	t.Cleanup(func() { overlapParsedCIDRs = saved })
+
+	recorded := reconcileOverlap(t, []*gatewayApiv1.HTTPRoute{
+		overlapRoute("site", "/", "everyone", nil),
+		overlapRoute("admin", "/admin", "office", nil),
+	})
+	assert.Empty(t, recorded["admin"])
+}

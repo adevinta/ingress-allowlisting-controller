@@ -3,6 +3,7 @@ package writers
 import (
 	"context"
 	"fmt"
+	"hash/maphash"
 	"net/netip"
 	"slices"
 	"strings"
@@ -51,9 +52,14 @@ func (w *IstioL7Writer) AllowRules(obj client.Object, gateway *gatewayApiv1.Gate
 		(mergeKey != "" && w.isMergedPolicy(policy, mergeKey))
 	var rules []AllowRule
 	for _, rule := range policy.Spec.GetRules() {
+		// The controller writes one "from" per rule: use its CIDRs as they are, without a copy.
 		var cidrs []string
-		for _, from := range rule.GetFrom() {
-			cidrs = append(cidrs, from.GetSource().GetRemoteIpBlocks()...)
+		if froms := rule.GetFrom(); len(froms) == 1 {
+			cidrs = froms[0].GetSource().GetRemoteIpBlocks()
+		} else {
+			for _, from := range froms {
+				cidrs = append(cidrs, from.GetSource().GetRemoteIpBlocks()...)
+			}
 		}
 		tos := rule.GetTo()
 		if len(tos) == 0 {
@@ -75,42 +81,57 @@ func (w *IstioL7Writer) RulesFor(policy string, ips, hosts, paths []string) []Al
 
 // Bypasses reports whether broad lets clients reach what narrow restricts: broad matches requests
 // narrow matches (a host and a path of narrow), and lets in addresses that narrow doesn't: a CIDR
-// of broad that no CIDR of narrow contains. It prepares both rules; to compare many rules, prepare
-// each once with PrepareRule and use PreparedRule.Bypasses.
+// of broad that no CIDR of narrow contains. To compare many rules, prepare each once with
+// PrepareRule and use PreparedRule.Bypasses.
 func Bypasses(broad, narrow AllowRule) bool {
 	bypasses, _ := PrepareRule(broad).Bypasses(PrepareRule(narrow), nil)
 	return bypasses
 }
 
-// PreparedRule is an AllowRule with its CIDRs parsed once, so comparing it with many rules costs
-// lookups, not parses.
+// cidrHashSeed seeds the hash of a rule's CIDRs. It is random per process, so no one can write
+// CIDRs whose hash collides with another rule's.
+var cidrHashSeed = maphash.MakeSeed()
+
+// PreparedRule is an AllowRule for comparing with many rules. Its CIDRs are hashed when prepared,
+// which reads them but copies nothing, and parsed only when a comparison needs them, at most once:
+// most rules on a shared Gateway are for other hosts and are never parsed.
 type PreparedRule struct {
 	AllowRule
-	cidrs *cidrSet
+	// cidrHash is the same for the same CIDRs in any order: the sum of the hash of each.
+	cidrHash uint64
+	cidrs    *cidrSet
 }
 
-// PrepareRule parses the CIDRs of rule.
-func PrepareRule(rule AllowRule) PreparedRule {
-	return PreparedRule{AllowRule: rule, cidrs: newCIDRSet(rule.CIDRs)}
+// PrepareRule hashes the CIDRs of rule.
+func PrepareRule(rule AllowRule) *PreparedRule {
+	var sum uint64
+	for _, c := range rule.CIDRs {
+		sum += maphash.String(cidrHashSeed, c)
+	}
+	return &PreparedRule{AllowRule: rule, cidrHash: sum}
 }
 
 // Key is the same for rules with the same policy, CIDRs, hosts and paths, which give the same
-// overlaps.
-func (r PreparedRule) Key() string {
-	return fmt.Sprintf("%s\x00%t\x00%s\x00%s\x00%s", r.Policy, r.Mine, r.cidrs.key, strings.Join(r.Hosts, ","), strings.Join(r.Paths, ","))
+// overlaps. A collision of the CIDR hash can only drop a warning, never change a policy.
+func (r *PreparedRule) Key() string {
+	return fmt.Sprintf("%s\x00%t\x00%x\x00%s\x00%s", r.Policy, r.Mine, r.cidrHash, strings.Join(r.Hosts, ","), strings.Join(r.Paths, ","))
 }
 
 // OverlapBudget bounds the work of the overlap check: the check only warns, and must never hold
-// the reconcile worker. A nil budget is unlimited.
+// the reconcile worker or take much memory. A nil budget is unlimited.
 type OverlapBudget struct {
-	ctx      context.Context
-	left     int
-	exceeded bool
+	ctx context.Context
+	// left is the prefix lookups left; parsing a CIDR counts as one.
+	left int
+	// parseLeft is the CIDRs that may still be parsed: what the check keeps in memory.
+	parseLeft int
+	exceeded  bool
 }
 
-// NewOverlapBudget allows lookups prefix lookups, and stops when ctx is done.
-func NewOverlapBudget(ctx context.Context, lookups int) *OverlapBudget {
-	return &OverlapBudget{ctx: ctx, left: lookups}
+// NewOverlapBudget allows lookups prefix lookups and parsed CIDRs together, at most parsed of them
+// parsed CIDRs, and stops when ctx is done.
+func NewOverlapBudget(ctx context.Context, lookups, parsed int) *OverlapBudget {
+	return &OverlapBudget{ctx: ctx, left: lookups, parseLeft: parsed}
 }
 
 // Exceeded says the budget ran out, or the context is done: the results are incomplete.
@@ -133,9 +154,27 @@ func (b *OverlapBudget) spend(n int) bool {
 	return !b.exceeded
 }
 
+// parse parses the CIDRs of r once, and reports whether the budget allowed it.
+func (r *PreparedRule) parse(budget *OverlapBudget) bool {
+	if r.cidrs != nil {
+		return true
+	}
+	if budget != nil && !budget.exceeded {
+		budget.parseLeft -= len(r.CIDRs)
+		if budget.parseLeft < 0 {
+			budget.exceeded = true
+		}
+	}
+	if !budget.spend(len(r.CIDRs)) {
+		return false
+	}
+	r.cidrs = newCIDRSet(r.CIDRs)
+	return true
+}
+
 // Bypasses is Bypasses for prepared rules. It returns false, false when budget ran out before an
 // answer.
-func (r PreparedRule) Bypasses(narrow PreparedRule, budget *OverlapBudget) (bypasses, ok bool) {
+func (r *PreparedRule) Bypasses(narrow *PreparedRule, budget *OverlapBudget) (bypasses, ok bool) {
 	if !slices.ContainsFunc(sampleHosts(narrow.Hosts), func(h string) bool { return matchesAny(r.Hosts, h, hostMatches) }) {
 		return false, true
 	}
@@ -143,8 +182,11 @@ func (r PreparedRule) Bypasses(narrow PreparedRule, budget *OverlapBudget) (bypa
 		return false, true
 	}
 	// The same CIDRs open nothing more.
-	if r.cidrs.key == narrow.cidrs.key {
+	if r.cidrHash == narrow.cidrHash && len(r.CIDRs) == len(narrow.CIDRs) {
 		return false, true
+	}
+	if !r.parse(budget) || !narrow.parse(budget) {
+		return false, false
 	}
 	// The deny-all address lets no client in: a deny-all policy (no CIDRs found, or regex-only
 	// rules) opens nothing. newCIDRSet leaves it out.
@@ -175,8 +217,6 @@ func (r PreparedRule) Bypasses(narrow PreparedRule, budget *OverlapBudget) (bypa
 // the set's prefix lengths, it is in the set: at most 33 (IPv4) or 129 (IPv6) lookups, usually a
 // few, instead of a walk over every CIDR of the set.
 type cidrSet struct {
-	// key is the sorted values: equal keys are equal sets.
-	key string
 	// prefixes are the CIDRs and IPs, masked, without the deny-all address.
 	prefixes []netip.Prefix
 	index    map[netip.Prefix]struct{}
@@ -188,7 +228,7 @@ type cidrSet struct {
 }
 
 func newCIDRSet(cidrs []string) *cidrSet {
-	set := &cidrSet{index: map[netip.Prefix]struct{}{}, rawSet: map[string]struct{}{}}
+	set := &cidrSet{index: make(map[netip.Prefix]struct{}, len(cidrs)), rawSet: map[string]struct{}{}}
 	seen4, seen6 := map[int]bool{}, map[int]bool{}
 	for _, c := range cidrs {
 		if c == resolvers.DenyAllCIDR {
@@ -217,13 +257,6 @@ func newCIDRSet(cidrs []string) *cidrSet {
 			set.lens6 = append(set.lens6, p.Bits())
 		}
 	}
-	keys := make([]string, 0, len(set.prefixes)+len(set.raw))
-	for _, p := range set.prefixes {
-		keys = append(keys, p.String())
-	}
-	keys = append(keys, set.raw...)
-	slices.Sort(keys)
-	set.key = strings.Join(keys, ",")
 	return set
 }
 

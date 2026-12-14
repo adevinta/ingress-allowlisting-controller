@@ -3,6 +3,7 @@ package writers
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -180,39 +181,74 @@ func TestBypassesLargeSets(t *testing.T) {
 
 func TestOverlapBudget(t *testing.T) {
 	host := []string{"shop.example.com"}
-	broad := PrepareRule(AllowRule{CIDRs: slash32s(1000), Hosts: host, Paths: []string{"/*"}})
-	narrow := PrepareRule(AllowRule{CIDRs: []string{"10.0.0.0/8"}, Hosts: host, Paths: []string{"/admin"}})
+	rules := func() (broad, narrow *PreparedRule) {
+		return PrepareRule(AllowRule{CIDRs: slash32s(1000), Hosts: host, Paths: []string{"/*"}}),
+			PrepareRule(AllowRule{CIDRs: []string{"10.0.0.0/8"}, Hosts: host, Paths: []string{"/admin"}})
+	}
 
 	t.Run("enough", func(t *testing.T) {
-		budget := NewOverlapBudget(context.Background(), 10_000)
+		broad, narrow := rules()
+		budget := NewOverlapBudget(context.Background(), 10_000, 10_000)
 		bypasses, ok := broad.Bypasses(narrow, budget)
 		assert.True(t, ok)
 		assert.False(t, bypasses)
 		assert.False(t, budget.Exceeded())
 	})
-	t.Run("too small", func(t *testing.T) {
-		budget := NewOverlapBudget(context.Background(), 100)
+	t.Run("too few lookups", func(t *testing.T) {
+		broad, narrow := rules()
+		budget := NewOverlapBudget(context.Background(), 100, 10_000)
 		_, ok := broad.Bypasses(narrow, budget)
 		assert.False(t, ok)
 		assert.True(t, budget.Exceeded())
 		_, ok = broad.Bypasses(narrow, budget)
 		assert.False(t, ok, "an exceeded budget stays exceeded")
 	})
+	t.Run("too many CIDRs to parse", func(t *testing.T) {
+		broad, narrow := rules()
+		budget := NewOverlapBudget(context.Background(), 10_000, 500)
+		_, ok := broad.Bypasses(narrow, budget)
+		assert.False(t, ok, "the broad rule has 1,000 CIDRs")
+		assert.True(t, budget.Exceeded())
+		assert.Nil(t, broad.cidrs, "and is not parsed")
+	})
 	t.Run("context done", func(t *testing.T) {
+		broad, narrow := rules()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		budget := NewOverlapBudget(ctx, 10_000)
+		budget := NewOverlapBudget(ctx, 10_000, 10_000)
 		_, ok := broad.Bypasses(narrow, budget)
 		assert.False(t, ok)
 		assert.True(t, budget.Exceeded())
 	})
 }
 
+// TestPreparedRuleIsParsedOnlyWhenNeeded verifies that a rule's CIDRs are parsed only when a
+// comparison needs them: rules for other hosts or paths, or with the same CIDRs, cost no parsing
+// and no budget, however many CIDRs they have.
+func TestPreparedRuleIsParsedOnlyWhenNeeded(t *testing.T) {
+	many := slash32s(100_000)
+	office := []string{"192.0.2.0/24"}
+	narrow := PrepareRule(AllowRule{CIDRs: office, Hosts: []string{"shop.example.com"}, Paths: []string{"/admin"}})
+
+	for name, broad := range map[string]*PreparedRule{
+		"another host":   PrepareRule(AllowRule{CIDRs: many, Hosts: []string{"www.example.com"}, Paths: []string{"/*"}}),
+		"another path":   PrepareRule(AllowRule{CIDRs: many, Hosts: []string{"shop.example.com"}, Paths: []string{"/shop"}}),
+		"the same CIDRs": PrepareRule(AllowRule{CIDRs: office, Hosts: []string{"shop.example.com"}, Paths: []string{"/*"}}),
+	} {
+		budget := NewOverlapBudget(context.Background(), 1, 1)
+		bypasses, ok := broad.Bypasses(narrow, budget)
+		assert.True(t, ok, name)
+		assert.False(t, bypasses, name)
+		assert.Nil(t, broad.cidrs, "%s: not parsed", name)
+		assert.Nil(t, narrow.cidrs, "%s: not parsed", name)
+	}
+}
+
 func TestPreparedRuleKey(t *testing.T) {
 	rule := AllowRule{Policy: "ns/a", CIDRs: []string{"192.0.2.0/24", "10.0.0.1"}, Hosts: []string{"h"}, Paths: []string{"/*"}}
 	reordered := rule
-	reordered.CIDRs = []string{"10.0.0.1/32", "192.0.2.0/24", "10.0.0.1"}
-	assert.Equal(t, PrepareRule(rule).Key(), PrepareRule(reordered).Key(), "order, duplicates and a bare IP don't change the key")
+	reordered.CIDRs = []string{"10.0.0.1", "192.0.2.0/24"}
+	assert.Equal(t, PrepareRule(rule).Key(), PrepareRule(reordered).Key(), "the order doesn't change the key")
 
 	for name, change := range map[string]func(*AllowRule){
 		"policy": func(r *AllowRule) { r.Policy = "ns/b" },
@@ -224,5 +260,37 @@ func TestPreparedRuleKey(t *testing.T) {
 		other := rule
 		change(&other)
 		assert.NotEqual(t, PrepareRule(rule).Key(), PrepareRule(other).Key(), name)
+	}
+}
+
+// TestOverlapCheckMemoryIsBounded verifies the finding's case: 96 policies of 80,000 CIDRs on one
+// Gateway (8 CIDRs objects of 10,000 in one annotation, 6 routes of 16 rules). Preparing them all
+// took 3 GB of allocations and kept about 1 GB until the check ended, on the reconcile of every
+// route on the Gateway. Now preparing only hashes, and parsing stops at the budget.
+func TestOverlapCheckMemoryIsBounded(t *testing.T) {
+	many := slash32s(80_000)
+	mine := PrepareRule(AllowRule{Mine: true, CIDRs: []string{"192.0.2.0/24"}, Hosts: []string{"shop.example.com"}, Paths: []string{"/admin"}})
+
+	for _, host := range []string{"other.example.com", "shop.example.com"} {
+		t.Run("their host "+host, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			start := time.Now()
+
+			budget := NewOverlapBudget(context.Background(), 5_000_000, 200_000)
+			for i := range 96 {
+				theirs := PrepareRule(AllowRule{Policy: fmt.Sprint("ns/p", i), CIDRs: many, Hosts: []string{host}, Paths: []string{"/*"}})
+				if _, ok := theirs.Bypasses(mine, budget); !ok {
+					break
+				}
+				_, _ = mine.Bypasses(theirs, budget)
+			}
+
+			runtime.ReadMemStats(&after)
+			assert.Less(t, time.Since(start), time.Second)
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(100<<20), "far less than the 3 GB it took")
+			assert.Equal(t, host == "shop.example.com", budget.Exceeded(), "only rules on the same host are parsed, up to the budget")
+		})
 	}
 }
