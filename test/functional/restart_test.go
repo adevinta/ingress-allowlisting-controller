@@ -148,6 +148,11 @@ func (p restartPlan) print(w *os.File) {
 	fmt.Fprintf(w, "  1. controller up: Gateways gw-a, gw-b, gw-c in %s, gw-same in %s; merge groups, same- and cross-namespace routes; wait for their policies\n", p.peerNS, p.ns)
 	fmt.Fprintf(w, "  2. controller down: delete or change some routes (the members on gw-a and gw-c of a group also on gw-b, a group member, a route, an annotation, a route joining a group)\n")
 	fmt.Fprintf(w, "  3. controller up again: only the policies of what is gone are deleted; the others keep their UID for %s\n", absenceWindow)
+	if len(p.d.httpRouteLabels) > 0 {
+		fmt.Fprintf(w, "  with --httproute-label-selector: in 2., a route and the only route of a group also lose the watch label, and in 3. their policies are deleted\n")
+	} else {
+		fmt.Fprintf(w, "  (no --httproute-label-selector: routes that lose the watch label are not checked)\n")
+	}
 	if !p.l4 {
 		fmt.Fprintf(w, "  (--gateway-support-enabled is off: a Gateway's own policy is not checked)\n")
 	}
@@ -292,6 +297,8 @@ const (
 	restartGwL4       = "restart-gw-l4"
 	restartCIDRs      = "restart"
 	sharedKey, twoKey = "restart-shared", "restart-two"
+	// unselectedKey is a group whose only route loses the watch label while the controller is down.
+	unselectedKey = "restart-unselected"
 )
 
 // longKey is longer than a label value (63): the merged policy's owner-name label is shortened.
@@ -358,6 +365,11 @@ func (s *restartScenario) setup(t *testing.T) {
 		s.route("cross-unannotated", restartGwA, ""),
 		s.route("joins", restartGwA, ""),
 	}
+	if s.selector() {
+		// They lose the watch label while the controller is down: outside the selector, they count
+		// as gone, so their policies are deleted at the restart.
+		routes = append(routes, s.route("cross-unselected", restartGwA, ""), s.route("unselected-1", restartGwB, unselectedKey))
+	}
 	for _, obj := range append(asObjects(gateways), asObjects(routes)...) {
 		if err := c.Create(ctx, obj); err != nil {
 			t.Fatalf("creating %T %s/%s: %v", obj, obj.GetNamespace(), obj.GetName(), err)
@@ -384,6 +396,10 @@ func (s *restartScenario) setup(t *testing.T) {
 	for _, name := range []string{"cross-1", "cross-deleted", "cross-unannotated", "joins"} {
 		s.waitOwn(t, peer, name, 1)
 	}
+	if s.selector() {
+		s.waitOwn(t, peer, "cross-unselected", 1)
+		merged(restartGwB, unselectedKey, "unselected-1")
+	}
 	if s.p.l4 {
 		eventually(t, "Gateway "+ns+"/"+restartGwL4+"'s own AuthorizationPolicy", func() (bool, string) {
 			policy := &istiosecurityv1.AuthorizationPolicy{}
@@ -399,12 +415,33 @@ func (s *restartScenario) setup(t *testing.T) {
 	for _, gw := range []string{restartGwA, restartGwC} {
 		delete(s.kept, peer+"/"+writers.MergedPolicyName(s.p.annotationPrefix, gw, sharedKey))
 	}
-	for _, name := range []string{"cross-deleted", "cross-unannotated", "joins"} {
+	for _, name := range []string{"cross-deleted", "cross-unannotated", "joins", "cross-unselected"} {
 		for key := range s.ownPolicies(t, peer, name) {
 			delete(s.kept, key)
 		}
 	}
+	delete(s.kept, peer+"/"+writers.MergedPolicyName(s.p.annotationPrefix, restartGwB, unselectedKey))
 	t.Logf("%d policies must survive the restart", len(s.kept))
+}
+
+// selector reports whether the controller watches only labelled HTTPRoutes
+// (--httproute-label-selector): only then can a route leave its selector.
+func (s *restartScenario) selector() bool {
+	return len(s.p.d.httpRouteLabels) > 0
+}
+
+// removeWatchLabels removes the labels the controller selects HTTPRoutes by from route name.
+func (s *restartScenario) removeWatchLabels(name string) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		route := &gatewayApiv1.HTTPRoute{}
+		if err := s.c.Get(s.ctx, client.ObjectKey{Namespace: s.p.ns, Name: name}, route); err != nil {
+			return err
+		}
+		for key := range s.p.d.httpRouteLabels {
+			delete(route.Labels, key)
+		}
+		return s.c.Update(s.ctx, route)
+	})
 }
 
 // changeWhileDown changes what the startup cleanup will meet: no reconcile sees these changes.
@@ -417,6 +454,13 @@ func (s *restartScenario) changeWhileDown(t *testing.T) {
 	}
 	if err := removeAnnotation(ctx, c, &gatewayApiv1.HTTPRoute{}, ns, "cross-unannotated", s.annotation); err != nil {
 		t.Fatalf("removing the allowlist annotation of cross-unannotated: %v", err)
+	}
+	if s.selector() {
+		for _, name := range []string{"cross-unselected", "unselected-1"} {
+			if err := s.removeWatchLabels(name); err != nil {
+				t.Fatalf("removing the watch label of %s: %v", name, err)
+			}
+		}
 	}
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		route := &gatewayApiv1.HTTPRoute{}
@@ -450,6 +494,14 @@ func (s *restartScenario) checkAfterRestart(t *testing.T) {
 		})
 	}
 	s.waitPolicy(t, peer, writers.MergedPolicyName(s.p.annotationPrefix, restartGwA, twoKey), []string{"joins", "two-1"})
+	if s.selector() {
+		eventually(t, "the own policy of cross-unselected deleted, as it lost the watch label", func() (bool, string) {
+			own := s.ownPolicies(t, peer, "cross-unselected")
+			return len(own) == 0, fmt.Sprintf("%d left", len(own))
+		})
+		gone("the merged policy of group "+unselectedKey+" deleted, as its only route lost the watch label",
+			peer, writers.MergedPolicyName(s.p.annotationPrefix, restartGwB, unselectedKey))
+	}
 
 	// The startup cleanup has run. What must survive is still there, with the same UID, for a while.
 	for deadline := time.Now().Add(absenceWindow); time.Now().Before(deadline); time.Sleep(pollInterval) {

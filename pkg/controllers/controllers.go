@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
@@ -125,6 +126,9 @@ type SetupOptions struct {
 	AnnotationPrefix string
 	// CIDRSource are the guardrails for remote CIDR sources; unset fields take the defaults.
 	CIDRSource CIDRSourceOptions
+	// HTTPRouteSelector is --httproute-label-selector, the HTTPRoutes the cache holds; nil means
+	// every route. The routes read from the API are filtered by it too.
+	HTTPRouteSelector labels.Selector
 }
 
 func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
@@ -174,6 +178,9 @@ func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
 
 	mapper := mgr.GetRESTMapper()
 	l4Writers, l7Writers := BuildWriterRegistries(mgr.GetClient(), mapper, managedBy, cidrResolver)
+	if traefik, ok := l7Writers[writers.TraefikControllerName].(*writers.TraefikL7Writer); ok {
+		traefik.SetRouteReader(mgr.GetAPIReader())
+	}
 
 	if _, ok := l4Writers[writers.IstioControllerName]; ok {
 		setupLog.Infof("detected Istio: enabling Istio writers")
@@ -220,10 +227,11 @@ func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
 
 	if opts.HTTPRouteEnabled {
 		httpRouteReconciler := HTTPRouteAllowlistingReconciler{
-			Client:       mgr.GetClient(),
-			Scheme:       mgr.GetScheme(),
-			CidrResolver: cidrResolver,
-			L7Writers:    l7Writers,
+			Client:        mgr.GetClient(),
+			Scheme:        mgr.GetScheme(),
+			CidrResolver:  cidrResolver,
+			L7Writers:     l7Writers,
+			RouteSelector: opts.HTTPRouteSelector,
 		}
 		if err := httpRouteReconciler.SetupWithManager(mgr, opts.NamePrefix); err != nil {
 			return &setupError{error: err, controllerType: "HTTPRoute"}

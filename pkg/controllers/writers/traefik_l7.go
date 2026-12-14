@@ -24,6 +24,15 @@ type TraefikL7Writer struct {
 	managedBy        string
 	annotationPrefix string
 	cidrResolver     resolvers.CidrResolver
+	// routeReader reads the route a filter is removed from, see SetRouteReader. Nil: the client.
+	routeReader client.Reader
+}
+
+// SetRouteReader sets the reader of the routes a filter is removed from: the API reader, not the
+// cache. With --httproute-label-selector, a route outside the selector isn't in the cache, so its
+// filter would stay, pointing to a Middleware that is gone, and Traefik would refuse its requests.
+func (w *TraefikL7Writer) SetRouteReader(r client.Reader) {
+	w.routeReader = r
 }
 
 // NewTraefikL7Writer returns a new TraefikL7Writer.
@@ -79,16 +88,16 @@ func (w *TraefikL7Writer) Apply(ctx context.Context, scheme *runtime.Scheme, rou
 	return w.ensureHTTPRouteFilters(ctx, client.ObjectKeyFromObject(route), route.Name)
 }
 
-// patchRouteRules reads the HTTPRoute, lets change edit its rules, and patches it if change
+// patchRouteRules reads the HTTPRoute with reader, lets change edit its rules, and patches it if change
 // reports a change. The patch replaces spec.rules as a whole, so it carries the resourceVersion:
 // if the route changed since the read, the API server refuses it, and it is done again on the new
 // route instead of writing the old rules back over the other change. A route that is gone is no
 // error: not in the cache, or deleted after the read (the patch then gets NotFound); its reconcile
 // cleans up.
-func (w *TraefikL7Writer) patchRouteRules(ctx context.Context, key client.ObjectKey, change func(*gatewayApiv1.HTTPRoute) bool, what string) error {
+func (w *TraefikL7Writer) patchRouteRules(ctx context.Context, reader client.Reader, key client.ObjectKey, change func(*gatewayApiv1.HTTPRoute) bool, what string) error {
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		route := &gatewayApiv1.HTTPRoute{}
-		if err := w.client.Get(ctx, key, route); err != nil {
+		if err := reader.Get(ctx, key, route); err != nil {
 			return client.IgnoreNotFound(err)
 		}
 		patch := client.MergeFromWithOptions(route.DeepCopy(), client.MergeFromWithOptimisticLock{})
@@ -107,7 +116,7 @@ func (w *TraefikL7Writer) patchRouteRules(ctx context.Context, key client.Object
 // that doesn't already have one. It is idempotent.
 func (w *TraefikL7Writer) ensureHTTPRouteFilters(ctx context.Context, key client.ObjectKey, mwName string) error {
 	filter := traefikFilter(mwName)
-	return w.patchRouteRules(ctx, key, func(route *gatewayApiv1.HTTPRoute) bool {
+	return w.patchRouteRules(ctx, w.client, key, func(route *gatewayApiv1.HTTPRoute) bool {
 		changed := false
 		for i := range route.Spec.Rules {
 			if !hasTraefikFilter(route.Spec.Rules[i].Filters, mwName) {
@@ -182,9 +191,14 @@ func (w *TraefikL7Writer) IsOrphaned(obj client.Object, allRoutes []gatewayApiv1
 	return true
 }
 
-// Delete removes the given Middleware from the cluster.
+// Delete removes the given Middleware from the cluster, and the filter pointing to it from its
+// route if the route is still there (it lost the annotation, or is outside the label selector): the
+// Middleware is in the route's namespace and named after it, see Apply.
 func (w *TraefikL7Writer) Delete(ctx context.Context, obj client.Object) error {
-	return client.IgnoreNotFound(w.client.Delete(ctx, obj))
+	if err := client.IgnoreNotFound(w.client.Delete(ctx, obj)); err != nil {
+		return err
+	}
+	return w.removeHTTPRouteFilters(ctx, client.ObjectKeyFromObject(obj), obj.GetName())
 }
 
 // DeleteForRoute deletes all Middlewares owned by the given route and removes the
@@ -219,7 +233,11 @@ func (w *TraefikL7Writer) DeleteForRoute(ctx context.Context, managedBy, routeNa
 
 // removeHTTPRouteFilters removes the extensionRef filter pointing to mwName from every rule.
 func (w *TraefikL7Writer) removeHTTPRouteFilters(ctx context.Context, key client.ObjectKey, mwName string) error {
-	return w.patchRouteRules(ctx, key, func(route *gatewayApiv1.HTTPRoute) bool {
+	reader := w.routeReader
+	if reader == nil {
+		reader = w.client
+	}
+	return w.patchRouteRules(ctx, reader, key, func(route *gatewayApiv1.HTTPRoute) bool {
 		changed := false
 		for i := range route.Spec.Rules {
 			kept := route.Spec.Rules[i].Filters[:0]
