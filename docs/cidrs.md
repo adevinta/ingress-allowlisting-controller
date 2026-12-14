@@ -112,7 +112,9 @@ spec:
   The same goes for a response that is not valid YAML or JSON (`failed to decode yaml: the
   response could not be decoded…`; an empty one says `failed to decode yaml: EOF`) and for a
   `jsonPath` that fails on the response (`failed to find results: the JSONPath expression failed
-  on the response…`). The log warning names the source (`cidrs`, `namespace`, `uri`)
+  on the response…`). The log warning names the source (`cidrs`, `namespace`, `uri`), and holds
+  at most 2 KiB of the details, saying how much was left out: a JSONPath filter on a map, for
+  example, prints the whole map
 - `requeueAfter` — how often to re-fetch (e.g. `30m`, `1h`)
 - `headersFrom` — a list; each entry references a `secretRef` and/or a `configMapRef` whose keys
   are sent as HTTP request headers (the key is the header name, the value the header value). A
@@ -530,6 +532,9 @@ Notes:
 - **Custom headers on redirects.** Go drops only `Authorization` and `Cookie` when a redirect
   leaves the host. The controller also drops every header from `headersFrom` when a redirect
   leaves the origin of `uri` (scheme, host and port), so they never reach another host.
+- **No `Referer` on redirects.** Go sends the previous URL, query included, as `Referer` on every
+  redirect. The controller removes it, so a credential in the query (`?token=...`) isn't sent to
+  the redirect target.
 
 ### Configuring the guardrails
 

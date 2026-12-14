@@ -60,10 +60,6 @@ func (r *HTTPRouteAllowlistingReconciler) mergeAnnotation() string {
 	return writers.MergeAnnotation(r.CidrResolver.AnnotationPrefix)
 }
 
-func (r *HTTPRouteAllowlistingReconciler) granularityAnnotation() string {
-	return writers.GranularityAnnotation(r.CidrResolver.AnnotationPrefix)
-}
-
 func (r *HTTPRouteAllowlistingReconciler) managedByValue() string {
 	return managedByLabel(r.Prefix)
 }
@@ -111,7 +107,11 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		}
 	}
 
-	granularity := httproute.Annotations[r.granularityAnnotation()]
+	granularity, validGranularity, granularityNote := writers.RouteGranularity(&httproute, r.CidrResolver.AnnotationPrefix)
+	if !validGranularity {
+		log.Warnf("HTTPRoute %s/%s: %s", httproute.Namespace, httproute.Name, granularityNote)
+		r.CidrResolver.WarningEvent(&httproute, writers.InvalidGranularityReason, "ReadGranularity", granularityNote)
+	}
 
 	// Lazy CIDR resolution: only needed for per-route writers (Traefik always, Istio without mergeKey).
 	// Merge-mode routes (Istio + mergeKey) resolve all siblings' CIDRs inside ApplyMerged, so
@@ -231,7 +231,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		}
 
 		var rulePaths [][]string
-		if granularity == "" || granularity == "rule" {
+		if granularity == writers.GranularityRule {
 			rulePaths = make([][]string, len(httproute.Spec.Rules))
 			for i, rule := range httproute.Spec.Rules {
 				rulePaths[i] = translatePaths(writer, rule.Matches)
@@ -248,7 +248,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		}
 
 		switch granularity {
-		case "host":
+		case writers.GranularityHost:
 			// One policy per route, host-matched, no path restriction.
 			if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
 				return ctrl.Result{}, err
