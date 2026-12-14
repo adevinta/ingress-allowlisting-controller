@@ -86,8 +86,11 @@ spec:
   longer than the fetch timeout`. The controller log has the details, in a warning naming the
   source
 - `cel` — a [CEL](https://github.com/google/cel-spec) expression that transforms the HTTP
-  response body into a `[]string` of CIDRs. A mistake in the expression itself (a compile error)
-  is shown as it is in the `UpToDate` condition. An expression that fails while running on a
+  response body into a `[]string` of CIDRs. It has CEL's standard library without `matches()`:
+  one call of a regular expression runs in input length times pattern size, and neither the cost
+  limit nor the deadline can stop a single call, so a short expression could hold the controller
+  for hours. Use `startsWith`, `endsWith` or `contains`. A mistake in the expression itself (a
+  compile error) is shown as it is in the `UpToDate` condition. An expression that fails while running on a
   response is shown there only as `failed to evaluate CEL expression: it failed on the response
   (the details are in the controller log)`, or `…: cost limit exceeded`, because the details can
   quote the response: a key it did not find, a value it could not convert. The controller log has
