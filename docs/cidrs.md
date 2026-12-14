@@ -86,7 +86,11 @@ spec:
   (the details are in the controller log)`, or `…: cost limit exceeded`, because the details can
   quote the response: a key it did not find, a value it could not convert. The controller log has
   them (a warning, `the CEL expression failed on the response…`), so the log can hold parts of a
-  response: treat it as sensitive. The previous list stays, as for any failed fetch
+  response: treat it as sensitive. The previous list stays, as for any failed fetch.
+  The same goes for a response that is not valid YAML or JSON (`failed to decode yaml: the
+  response could not be decoded…`; an empty one says `failed to decode yaml: EOF`) and for a
+  `jsonPath` that fails on the response (`failed to find results: the JSONPath expression failed
+  on the response…`). The log warning names the source (`cidrs`, `namespace`, `uri`)
 - `requeueAfter` — how often to re-fetch (e.g. `30m`, `1h`)
 - `headersFrom` — a list; each entry references a `secretRef` and/or a `configMapRef` whose keys
   are sent as HTTP request headers (the key is the header name, the value the header value). A
