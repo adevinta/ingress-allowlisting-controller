@@ -467,10 +467,13 @@ controlled separately:
 
 Without an allowlist, anyone who can create a `CIDRs` or `ClusterCIDRs` object can still make the
 controller request any public URL. Only the values in the response that are CIDRs or IP addresses
-reach `status.cidrs`, and the text of an error names a type or a status code, never a fetched
-value. The text of a CEL expression that fails on a response is not shown at all: the condition
-says only that it failed, and the details go to the controller log (they can quote the response,
-so that log can hold parts of one).
+reach `status.cidrs`. Errors that can quote what the target sent are not shown in the condition:
+a failed request (Go's errors quote the first line of a service that isn't HTTP, a malformed
+header, the names of a certificate, the target of a redirect), a response that is not valid YAML
+or JSON, and a CEL or JSONPath expression that fails on a response. The condition says only that
+it failed, or which access control refused the request, or that it hit the fetch timeout. The
+details go to the controller log, with the source named (they can quote the response, so that log
+can hold parts of one). Other errors name a type or a status code.
 
 **This does not make a response unreadable for whoever writes the object.** The same person writes
 the CEL expression, and an expression can turn other parts of the response into addresses that

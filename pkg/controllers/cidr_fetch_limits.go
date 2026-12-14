@@ -324,8 +324,9 @@ func reportLimitTripped(logCtx, fetchCtx context.Context, err error, opts CIDRSo
 	return true
 }
 
-// logResponseFailure logs why the response of a source could not be processed, with the details
-// that the UpToDate condition leaves out (see celEvalError, yamlDecodeError and jsonPathEvalError):
+// logResponseFailure logs why the response of a source could not be fetched or processed, with the
+// details that the UpToDate condition leaves out (see fetchTransportError, celEvalError,
+// yamlDecodeError and jsonPathEvalError):
 // they can quote the response, so the log of the controller is where they go, not the object.
 // fields identify the source. A cost limit and an empty response are not logged here: the first is
 // logged by reportLimitTripped, with the configured value, and the condition already says both.
@@ -334,6 +335,7 @@ func logResponseFailure(logCtx context.Context, fields map[string]interface{}, e
 	var evalErr *celEvalError
 	var decodeErr *yamlDecodeError
 	var pathErr *jsonPathEvalError
+	var transportErr *fetchTransportError
 	var what string
 	var cause error
 	switch {
@@ -343,6 +345,8 @@ func logResponseFailure(logCtx context.Context, fields map[string]interface{}, e
 		what, cause = "decoding the response of the CIDR source failed", decodeErr.cause
 	case errors.As(err, &pathErr):
 		what, cause = "the JSONPath expression failed on the response of the CIDR source", pathErr.cause
+	case errors.As(err, &transportErr):
+		what, cause = "the request to the CIDR source failed", transportErr.cause
 	default:
 		return
 	}
