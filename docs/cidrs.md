@@ -215,6 +215,7 @@ status and the reason is reported in its `UpToDate` condition.
 | Entries | 25,000 | Distinct CIDRs one source may give, after dropping what isn't a CIDR or IP |
 | Processing memory | 30x the cap, or half the free memory | How much the heap may grow while a response is decoded. See below. Not a flag |
 | Nesting depth | 32 levels | How deeply the decoded response (JSON or YAML) may nest maps and lists. A constant, not a flag |
+| YAML aliases | refused | A response with a YAML alias (`*name`) fails. Anchors (`&name`) that no alias uses are fine. Not a flag |
 | JSONPath expression | one `..`, unions up to 8 | What a `jsonPath` expression may multiply: recursive descent (`..`) at most once, and its unions (`[a,b]`) together at most 8 results per match. Constants, not flags |
 
 Like the breadth guard, these are **guardrails against broken or misbehaving feeds, not a defence
@@ -241,6 +242,11 @@ Key properties:
   the results by more than 8. The condition says which; it names the expression, which is the
   author's own text, never the response. One `..` still works, e.g. `{..ip_prefix}`. For anything
   else, use `cel`: it has the cost limit. The depth limit applies to CEL too.
+- **YAML aliases are refused.** Each alias builds its anchored value again, and a `!!binary` value
+  is even base64-decoded into a new string each time. So a response of 1.5 MB with one large value
+  aliased 4,000 times needs gigabytes. That happens after the whole body is read, where the
+  processing-memory check no longer looks, and the YAML decoder's own check counts aliases, not
+  their size. JSON can't have aliases, and no feed needs them: write the values out instead.
 - **The entry limit protects the status.** The size cap bounds bytes, not entries: 1 MB of
   `- a.b.c.d` lines is about 100,000 CIDRs. The API server refuses an object larger than about
   1.5 MiB, so a status that large would fail every update, and the consumers (Ingress annotations,

@@ -57,6 +57,11 @@ sources with
 and move them to https, or set `--cidr-source-allow-insecure-http` (Helm:
 `cidrSource.allowInsecureHTTP: true`).
 
+**YAML aliases are refused** from the release after v0.5.4. A source whose response uses a YAML
+alias (`*name`) fails its fetch, keeps its last list, and its `UpToDate` condition says
+`the response uses YAML aliases (*name), which are not accepted`. JSON feeds are not affected. If
+you serve a YAML file of your own, write the aliased values out.
+
 ## Images
 
 `ghcr.io/adevinta/ingress-allowlisting-controller` has, for every built commit, `:<commit sha>`;
