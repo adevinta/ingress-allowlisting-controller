@@ -339,11 +339,11 @@ func TestCELStringCopiesAreCharged(t *testing.T) {
 	// fails with a string of 36 MiB instead of taking the machine down.
 	doubled := strings.Repeat(`.map(a, a + a)`, 22) + `[0]`
 
-	// A string of 100,000 bytes and a list of 2,000 entries: a copy of the string for each entry
-	// is 200 MB.
+	// A string of 4,000 bytes (under maxCELStringBytes) and a list of 3,000 entries: a copy of the
+	// string for each entry is 12 MB, which costs more than the default limit.
 	var feed strings.Builder
-	fmt.Fprintf(&feed, "big: %s\nlist:\n", strings.Repeat("a", 100_000))
-	for i := 0; i < 2000; i++ {
+	fmt.Fprintf(&feed, "big: %s\nlist:\n", strings.Repeat("a", 4000))
+	for i := 0; i < 3000; i++ {
 		fmt.Fprintf(&feed, "- eu-west-%d\n", i)
 	}
 

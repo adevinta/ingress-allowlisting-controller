@@ -68,7 +68,14 @@ keeps its last allowlist and gets a Warning Event `AllowlistTooLarge`. A name gi
 once. Find objects that hit it with
 `kubectl get events -A --field-selector reason=AllowlistTooLarge`.
 
-**JSONPath recursive descent (`..`) is refused** from the release after v0.5.7. A source whose
+**A CEL expression works only with strings of at most 4 KiB** from the release after v0.5.9. A
+source with a `cel` whose response has a longer string fails its fetch, keeps its last list, and
+its `UpToDate` condition says `the response has a string of N bytes, at most 4096 are accepted with
+a cel expression`; so does an expression with a longer literal. Building a longer string, and
+comparing many long strings, now count against the CEL cost limit. Sources without `cel` are not
+affected.
+
+**JSONPath recursive descent (`..`) is refused** from the release after v0.5.8. A source whose
 `jsonPath` uses `..` fails its fetch, keeps its last list, and its `UpToDate` condition says
 `recursive descent (..) is not supported`. Name the path instead, e.g. `{.prefixes[*].ip_prefix}`
 for AWS (see [cidrs.md](cidrs.md)), or use `cel`. If you need it, an admin can allow it with

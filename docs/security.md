@@ -428,7 +428,9 @@ A remote fetch runs in the controller's single reconcile worker. A source that n
 streams an enormous body, or is combined with a very expensive CEL expression would block every
 allowlist update in the cluster, or exhaust the pod's memory. The controller therefore applies a
 **30 s timeout** to connecting and reading the response, a **5 MiB cap** on the response body, a
-**cost limit** on CEL evaluation, and, because a JSONPath expression has no cost limit and the
+**cost limit** on CEL evaluation (which charges copies and comparisons of strings by their size,
+and a **4 KiB** limit on the strings an expression works with, as one comparison can't be
+interrupted), and, because a JSONPath expression has no cost limit and the
 timeout doesn't interrupt processing, a **depth limit of 32** on the response and checks on the
 expression (no recursive descent `..` unless an admin allows it, bounded unions). A **memory guard** covers what
 the size cap can't: a 5 MiB body of tiny values (`[[],[],…]`) grows the heap by about 500 MiB, so
