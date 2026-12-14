@@ -12,11 +12,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/common"
 	celcost "cel.dev/cel-go/common/cost"
+	celenv "cel.dev/cel-go/common/env"
 	"cel.dev/cel-go/common/operators"
 	"cel.dev/cel-go/common/overloads"
 	"cel.dev/cel-go/common/types"
@@ -183,6 +185,18 @@ func celStringOrBytesLen(val ref.Val) (uint64, bool) {
 	}
 	return 0, false
 }
+
+// celBaseEnv is the CEL environment of every expression: the standard library without matches().
+// Go's regexp runs in input length times program size, and a pattern of a few kilobytes compiles
+// to millions of instructions: one call on a long string ran 40 seconds (and hours at a larger
+// size). cel-go charges a call's cost only after it returns, and the deadline is looked at only
+// between iterations of a comprehension, so neither stops a single call. No source needs regular
+// expressions: startsWith, endsWith and contains are linear. Built once, as cel.NewEnv does with
+// the standard environment; each evaluation extends it with its variable.
+var celBaseEnv = sync.OnceValues(func() (*cel.Env, error) {
+	withoutMatches := celenv.NewLibrarySubset().AddExcludedFunctions(celenv.NewFunction(overloads.Matches))
+	return cel.NewCustomEnv(cel.StdLib(cel.StdLibSubset(withoutMatches)))
+})
 
 // errYAMLAlias refuses a response with a YAML alias (*name). Each alias builds its anchored value
 // again, a !!binary one even base64-decoded into a new string each time, so a response of 1.5 MB
@@ -460,8 +474,12 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, cel
 			varType = cel.AnyType
 		}
 
-		// Create CEL environment
-		env, err := cel.NewEnv(
+		// Create CEL environment: the standard one without matches (see celBaseEnv)
+		base, err := celBaseEnv()
+		if err != nil {
+			return nil, fmt.Errorf("failed to create CEL environment: %w", err)
+		}
+		env, err := base.Extend(
 			cel.Variable("data", varType),
 		)
 		if err != nil {
@@ -471,6 +489,9 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, cel
 		// Parse and type-check the expression
 		ast, issues := env.Compile(processing.CEL)
 		if issues != nil && issues.Err() != nil {
+			if strings.Contains(issues.Err().Error(), "undeclared reference to 'matches'") {
+				return nil, fmt.Errorf("failed to compile CEL expression: %w (matches() is not available, as one call can run for hours: use startsWith, endsWith or contains)", issues.Err())
+			}
 			return nil, fmt.Errorf("failed to compile CEL expression: %w", issues.Err())
 		}
 
