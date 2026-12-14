@@ -324,18 +324,31 @@ func reportLimitTripped(logCtx, fetchCtx context.Context, err error, opts CIDRSo
 	return true
 }
 
-// logCELEvalFailure logs why a CEL expression failed on a response, with the details that the
-// UpToDate condition leaves out (see celEvalError): they can quote the response, so the log of the
-// controller is where they go, not the object. A cost limit is not logged here: reportLimitTripped
-// does, with the configured value. Compile and other errors are in the condition already.
-func logCELEvalFailure(logCtx context.Context, fields map[string]interface{}, err error) {
+// logResponseFailure logs why the response of a source could not be processed, with the details
+// that the UpToDate condition leaves out (see celEvalError, yamlDecodeError and jsonPathEvalError):
+// they can quote the response, so the log of the controller is where they go, not the object.
+// fields identify the source. A cost limit and an empty response are not logged here: the first is
+// logged by reportLimitTripped, with the configured value, and the condition already says both.
+// Compile and parse errors are in the condition too.
+func logResponseFailure(logCtx context.Context, fields map[string]interface{}, err error) {
 	var evalErr *celEvalError
-	if !errors.As(err, &evalErr) || evalErr.costLimitExceeded() {
+	var decodeErr *yamlDecodeError
+	var pathErr *jsonPathEvalError
+	var what string
+	var cause error
+	switch {
+	case errors.As(err, &evalErr) && !evalErr.costLimitExceeded():
+		what, cause = "the CEL expression failed on the response of the CIDR source", evalErr.cause
+	case errors.As(err, &decodeErr) && !decodeErr.empty():
+		what, cause = "decoding the response of the CIDR source failed", decodeErr.cause
+	case errors.As(err, &pathErr):
+		what, cause = "the JSONPath expression failed on the response of the CIDR source", pathErr.cause
+	default:
 		return
 	}
 	log.DefaultLogger.WithContext(logCtx).
 		WithFields(fields).
-		Warnf("the CEL expression failed on the response of the CIDR source (the UpToDate condition doesn't show the details, as they can quote the response): %v", evalErr.cause)
+		Warnf("%s (the UpToDate condition doesn't show the details, as they can quote the response): %v", what, cause)
 }
 
 // logFetchCompleted records, at debug level, what one successful fetch cost.

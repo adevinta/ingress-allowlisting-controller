@@ -282,7 +282,7 @@ func checkJSONPathCost(expression string) error {
 // the response: cel-go names the map key it could not find and the value it could not convert. The
 // error text goes into the UpToDate condition, which anyone who can read the object can read, so
 // Error() says only that it failed and never the cause. The cause is for the controller's log
-// (see logCELEvalFailure), and is still reachable with errors.As and errors.Is.
+// (see logResponseFailure), and is still reachable with errors.As and errors.Is.
 //
 // Errors from compiling the expression are not wrapped: they are computed before any response
 // exists, so they can't hold any of it, and the author needs them to fix the expression.
@@ -305,6 +305,44 @@ func (e *celEvalError) costLimitExceeded() bool {
 	var cancelled interpreter.EvalCancelledError
 	return errors.As(e.cause, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded
 }
+
+// yamlDecodeError is a response that the YAML decoder refused. Like celEvalError, its cause can
+// quote the response: yaml.v3 names the mapping key that is defined twice, the anchor it does not
+// know and the value that does not fit its tag. So Error() says only that the decoding failed, and
+// the cause is for the controller's log (see logResponseFailure); it is still reachable with
+// errors.As and errors.Is.
+type yamlDecodeError struct {
+	cause error
+}
+
+func (e *yamlDecodeError) Error() string {
+	if e.empty() {
+		return "failed to decode yaml: EOF"
+	}
+	return "failed to decode yaml: the response could not be decoded (the details are in the controller log)"
+}
+
+func (e *yamlDecodeError) Unwrap() error { return e.cause }
+
+// empty says the response had no document at all. Nothing of the response is in that, and the
+// author needs to know that this is what happened. The decoder turns a failed read into text, so
+// io.EOF itself is only ever the missing document.
+func (e *yamlDecodeError) empty() bool { return e.cause == io.EOF }
+
+// jsonPathEvalError is a JSONPath expression that failed while running on a response. Like
+// celEvalError, its cause can quote the response: client-go prints the value a filter got when it
+// is not a list, a whole map included. So Error() says only that it failed, and the cause is for
+// the controller's log (see logResponseFailure). Errors from parsing the expression are not
+// wrapped: they hold only the expression, which the author needs to fix it.
+type jsonPathEvalError struct {
+	cause error
+}
+
+func (e *jsonPathEvalError) Error() string {
+	return "failed to find results: the JSONPath expression failed on the response (the details are in the controller log)"
+}
+
+func (e *jsonPathEvalError) Unwrap() error { return e.cause }
 
 func applyProcessor(reader io.Reader, processing ipamv1alpha1.Processing) ([]string, error) {
 	return applyProcessorWithCostLimit(reader, processing, defaultCELCostLimit)
@@ -371,7 +409,7 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, cel
 	var data interface{}
 	err := yaml.NewDecoder(reader).Decode(&data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode yaml: %w", err)
+		return nil, &yamlDecodeError{cause: err}
 	}
 	// The decoder accepts 10,000 levels; no feed needs more than a few (see maxDocumentDepth).
 	if documentNestedDeeperThan(data, maxDocumentDepth) {
@@ -450,7 +488,7 @@ func processYAMLFormat(reader io.Reader, processing ipamv1alpha1.Processing, cel
 		parser.AllowMissingKeys(true)
 		results, err := parser.FindResults(data)
 		if err != nil {
-			return nil, fmt.Errorf("failed to find results: %w", err)
+			return nil, &jsonPathEvalError{cause: err}
 		}
 
 		cidrValues := []string{}
