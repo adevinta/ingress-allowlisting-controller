@@ -168,21 +168,20 @@ listeners the parentRef targets (`sectionName`, `port`), the controller checks:
 - `allowedRoutes.kinds`: must include `HTTPRoute`. Without kinds, only `HTTP` and `HTTPS`
   listeners accept HTTPRoutes.
 - `allowedRoutes.namespaces`: `Same` (the default), `All`, `None`, or `Selector`. For `Selector`
-  the controller reads the route namespace's labels, with no watch, and keeps them for 10 minutes.
-  A route the selector refuses is reconciled again when those labels expire, so labelling its
-  namespace gives it its policy within 10 minutes, without a change to the route. Until then the
-  route has no policy: on Traefik, whose Gateway serves it as soon as the label is there, it is
-  open to every client meanwhile.
+  the controller reads the route namespace's labels from a watch on namespaces (metadata only).
+  A label change reconciles the namespace's routes on a Gateway with a `Selector` listener, so
+  labelling a namespace gives its routes their policies at once, and removing the label removes
+  them.
 
 A route the Gateway doesn't accept gets no AP or Middleware on that Gateway, and one written
 earlier is deleted. The controller logs a warning and records a Warning Event
 `AllowlistNotApplied` on the route, and in merge mode the route is left out of the merged AP.
 Things to know:
 
-- The check runs when the route reconciles: on a change to the route or its CIDRs, or the
-  periodic resync, and for a route a namespace selector refused, when the labels expire.
-  Changing a Gateway's `allowedRoutes` or removing a namespace's label doesn't trigger it, so a
-  revoked route keeps its policy until then (plus up to 10 minutes for labels).
+- The check runs when the route reconciles: on a change to the route or its CIDRs, to a
+  Gateway it names (created, deleted, or its spec changed: listeners, hostnames,
+  `allowedRoutes`; not its status), or to its namespace's labels when a Gateway it names selects
+  namespaces by label. So a revoked route loses its policy at once.
 - **An AP gets only the hostnames the Gateway routes for the route** (since v0.3.0): the route's
   hostnames that match the hostnames of the listeners accepting it (`allowedRoutes`, and the
   parentRef's `sectionName` / `port`), as Gateway API defines it. A listener without `hostname`

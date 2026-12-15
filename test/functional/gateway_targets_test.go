@@ -346,6 +346,81 @@ func crossNamespaceScenarios(t *testing.T, env scenarioEnv, d discovery, k cross
 		}
 		noStray(t, name)
 	})
+
+	// gone waits until the route has no allowlist on the peer Gateway.
+	gone := func(t *testing.T, what, name string) {
+		t.Helper()
+		eventually(t, what, func() (bool, string) {
+			got, err := k.observe(ctx, c, ns, peer, name)
+			if err != nil {
+				return false, err.Error()
+			}
+			return got == nil, fmt.Sprintf("allowlist %v still written", got)
+		})
+	}
+	labelNamespace := func(t *testing.T, key, value string) {
+		t.Helper()
+		namespace := &corev1.Namespace{}
+		if err := c.Get(ctx, client.ObjectKey{Name: ns}, namespace); err != nil {
+			t.Fatalf("reading namespace %s: %v", ns, err)
+		}
+		patch := client.MergeFrom(namespace.DeepCopy())
+		if value == "" {
+			delete(namespace.Labels, key)
+		} else {
+			if namespace.Labels == nil {
+				namespace.Labels = map[string]string{}
+			}
+			namespace.Labels[key] = value
+		}
+		if err := c.Patch(ctx, namespace, patch); err != nil {
+			t.Fatalf("labelling namespace %s: %v", ns, err)
+		}
+	}
+
+	t.Run("allowedroutes-selector", func(t *testing.T) {
+		// The Gateway accepts routes from namespaces with a label. Labelling the route's namespace
+		// gives the route its allowlist, and removing the label takes it away, both without a
+		// change to the route: the controller watches namespace labels.
+		gwName, name := k.prefix+"-shared-selector", k.prefix+"-selected"
+		key := namespaceLabel + "-gateway-access"
+		gw := allowRoutesFrom(newGateway(peer, gwName, k.class, k.istio, nil), gatewayApiv1.NamespacesFromSelector)
+		for i := range gw.Spec.Listeners {
+			gw.Spec.Listeners[i].AllowedRoutes.Namespaces.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{key: ns}}
+		}
+		if err := c.Create(ctx, gw); err != nil {
+			t.Fatalf("creating Gateway %s/%s: %v", peer, gwName, err)
+		}
+		if err := c.Create(ctx, attachTo(newHTTPRoute(d, ns, name, gwName, map[string]string{env.annotation: cidrsName}), peer, gwName)); err != nil {
+			t.Fatalf("creating HTTPRoute: %v", err)
+		}
+		labelNamespace(t, key, ns)
+		expectAllowlist(t, "allowlist for route "+ns+"/"+name+" once its namespace has the label",
+			func() ([]string, error) { return k.observe(ctx, c, ns, peer, name) }, exactly("203.0.113.0/24"))
+		labelNamespace(t, key, "")
+		gone(t, "the allowlist of route "+ns+"/"+name+" to go once its namespace lost the label", name)
+		noStray(t, name)
+	})
+
+	t.Run("allowedroutes-changed", func(t *testing.T) {
+		// The Gateway first accepts routes from all namespaces, then only from its own: the route
+		// loses its allowlist without a change to it, as the controller follows Gateway changes.
+		gwName, name := k.prefix+"-shared-changed", k.prefix+"-revoked"
+		attach(t, gwName, name, gatewayApiv1.NamespacesFromAll)
+		expectAllowlist(t, "allowlist for route "+ns+"/"+name+" on a Gateway in "+peer,
+			func() ([]string, error) { return k.observe(ctx, c, ns, peer, name) }, exactly("203.0.113.0/24"))
+		gw := &gatewayApiv1.Gateway{}
+		if err := c.Get(ctx, client.ObjectKey{Namespace: peer, Name: gwName}, gw); err != nil {
+			t.Fatalf("reading Gateway %s/%s: %v", peer, gwName, err)
+		}
+		// A patch, not an update: the Gateway's implementation writes its status meanwhile.
+		patch := client.MergeFrom(gw.DeepCopy())
+		if err := c.Patch(ctx, allowRoutesFrom(gw, gatewayApiv1.NamespacesFromSame), patch); err != nil {
+			t.Fatalf("updating Gateway %s/%s: %v", peer, gwName, err)
+		}
+		gone(t, "the allowlist of route "+ns+"/"+name+" to go once the Gateway only accepts its own namespace", name)
+		noStray(t, name)
+	})
 }
 
 func traefikCrossNamespace(d discovery) crossNamespaceKind {

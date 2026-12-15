@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"sync"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -33,7 +33,7 @@ import (
 
 type HTTPRouteAllowlistingReconciler struct {
 	client.Client
-	APIReader client.Reader // bypasses cache — used by startup cleanup to confirm deletions and for namespace labels
+	APIReader client.Reader // bypasses cache — used by startup cleanup to confirm deletions
 	// RouteSelector is --httproute-label-selector, the HTTPRoutes the cache holds. The routes read
 	// from the API (see listRoutesFromAPI) are filtered by it too, so a route outside it counts as
 	// gone everywhere. Nil means every route.
@@ -42,12 +42,9 @@ type HTTPRouteAllowlistingReconciler struct {
 	Prefix        string
 	CidrResolver  resolvers.CidrResolver
 	L7Writers     writers.L7WriterRegistry
-
-	nsLabelsOnce sync.Once
-	nsLabels     *namespaceLabelCache // allowedRoutes namespace selectors, see namespaceLabels()
 }
 
-// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get
+// +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch
 // +kubebuilder:rbac:groups=ipam.adevinta.com,resources=cidrs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=ipam.adevinta.com,resources=clustercidrs,verbs=get;list;watch
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;patch
@@ -64,18 +61,8 @@ func (r *HTTPRouteAllowlistingReconciler) managedByValue() string {
 	return managedByLabel(r.Prefix)
 }
 
-// Reconcile writes the allowlist policies of one HTTPRoute (see reconcile). A route a namespace
-// selector refused is reconciled again when the namespace labels it was refused with expire.
+// Reconcile writes the allowlist policies of one HTTPRoute.
 func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	ctx, recheck := withLabelRecheck(ctx)
-	result, err := r.reconcile(ctx, req)
-	if err == nil && result.RequeueAfter == 0 {
-		result.RequeueAfter = recheck.after(r.namespaceLabels().now())
-	}
-	return result, err
-}
-
-func (r *HTTPRouteAllowlistingReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := log.DefaultLogger.WithContext(ctx).WithField("httproute", req.NamespacedName)
 
 	httproute := gatewayApiv1.HTTPRoute{}
@@ -819,7 +806,12 @@ func (r *HTTPRouteAllowlistingReconciler) SetupWithManager(mgr ctrl.Manager, nam
 					_, left := r.leftMergeGroup(e.ObjectOld, e.ObjectNew)
 					return left
 				},
-			}))
+			})).
+		// Whether a route is attached, and with which hostnames, depends on its Gateways'
+		// listeners and on its namespace's labels: a change of either reconciles the routes it
+		// can change (see httproute_triggers.go).
+		Watches(&gatewayApiv1.Gateway{}, r.gatewayRouteEnqueuer(), builder.WithPredicates(gatewaySpecChanged)).
+		WatchesMetadata(&corev1.Namespace{}, r.namespaceRouteEnqueuer(), builder.WithPredicates(namespaceLabelsChanged))
 	if namePrefix != "" {
 		build = build.Named(namePrefix + "-httproute")
 	}
