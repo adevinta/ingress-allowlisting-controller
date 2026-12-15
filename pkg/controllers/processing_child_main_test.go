@@ -17,6 +17,9 @@ func TestMain(m *testing.M) {
 		os.Exit(RunProcessingChild(os.Stdin, os.Stdout))
 	}
 	processingChildCommand = testProcessingChildCommand
+	// The memory budget must not depend on the container the tests run in: the tests of the
+	// cgroup set cgroupDir themselves (writeCgroup).
+	cgroupDir = "/nonexistent-cgroup-for-tests"
 	os.Exit(m.Run())
 }
 

@@ -280,6 +280,10 @@ Key properties:
   - **half of the free memory under `GOMEMLIMIT`**, so a small pod is protected too. The chart sets
     `GOMEMLIMIT` from the container's limit. Without it only the first applies, and the controller
     warns at startup.
+  - On cgroup v2, also **half of what the container really has left**: its memory limit, less
+    what it uses other than file cache, less about 48 MiB for the child's own runtime. This
+    counts what `GOMEMLIMIT` doesn't see, such as garbage and the bodies waiting their turn. With
+    the chart's 256Mi it gives roughly 70–80 MiB; at 1Gi the first limit (150 MiB) applies.
 - **What you see when it trips.** Whoever wrote the object sees `Simplify the expression, use a
   smaller source, or ask the cluster admin` in the `UpToDate` condition. The admin sees an error in the controller log
   (`limit=processing-memory`) that says what to change: more memory, or a higher
@@ -305,9 +309,12 @@ network and no API calls.
 - **Memory:** the child stops once it uses more than its budget: the
   [processing-memory budget](#resource-limits-on-remote-sources) by default, or
   `--cidr-source-processing-memory-bytes` (Helm: `cidrSource.processingMemoryBytes`, at least
-  16 MiB). On Linux it also asks to be the first process the out-of-memory killer picks, so a spike
-  too fast for its own check kills the child and not the controller. The condition says
-  `…needs too much memory: more than N MiB of memory to process…`.
+  16 MiB). On Linux the child also gets a **hard limit** of its budget (`RLIMIT_DATA`): past it,
+  the Go runtime can't get more memory and the child stops on its own, so the container doesn't
+  run out. That matters on cgroup v2, where an out-of-memory kill stops every process of the
+  container, the controller too, and the same object would then kill it again at every start.
+  With the budget and the hard limit, the child stays at its budget plus 30–45 MiB of its own.
+  The condition says `…needs too much memory: more than N MiB of memory to process…`.
 - **One at a time.** Responses are still processed one at a time, so a source can make the others
   wait at most the processing time. A source that keeps failing is
   [retried less and less often](#retrying-a-failed-fetch).
@@ -609,7 +616,7 @@ Every key is optional; an unset key keeps the default. Things to know:
 | `--cidr-source-min-mask-ipv6` | `20` | Widest IPv6 prefix accepted from a remote CIDR source (range 1–128). |
 | `--cidr-source-fetch-timeout` | `30s` | Maximum time for fetching one remote source: connect, response headers and reading the body. Processing the response has its own limit, `--cidr-source-processing-timeout`. See [Resource limits](#resource-limits-on-remote-sources). |
 | `--cidr-source-processing-timeout` | `30s` | Maximum time for processing one remote source's response (decoding, CEL, JSONPath), 1s to 10m. It runs in a child process, killed at this limit. See [Processing in a child process](#processing-in-a-child-process). |
-| `--cidr-source-processing-memory-bytes` | `0` *(the processing-memory budget)* | Maximum memory for processing one remote source's response, in its child process. 0 uses 30x `--cidr-source-max-response-bytes` or half of the free memory under `GOMEMLIMIT`, whichever is smaller. At least 16 MiB when set. |
+| `--cidr-source-processing-memory-bytes` | `0` *(the processing-memory budget)* | Maximum memory for processing one remote source's response, in its child process. 0 uses 30x `--cidr-source-max-response-bytes`, half of the free memory under `GOMEMLIMIT`, or on cgroup v2 half of what the container has left, whichever is smallest. At least 16 MiB when set. |
 | `--cidr-source-max-response-bytes` | `5242880` | Maximum size of a remote source response body (5 MiB). A larger body fails the fetch; it is never truncated. Decoding may use up to 30x this in memory (see [Resource limits](#resource-limits-on-remote-sources)). |
 | `--cidr-source-cel-cost-limit` | `1000000` | Maximum estimated cost of one CEL expression evaluated on a remote source. |
 | `--cidr-source-max-entries` | `25000` | Maximum number of distinct CIDRs one remote source may give. More fail the fetch, and the last-known-good list is kept. See [Resource limits](#resource-limits-on-remote-sources). |

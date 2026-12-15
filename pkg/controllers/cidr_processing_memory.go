@@ -4,8 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"runtime/debug"
 	"runtime/metrics"
+	"strconv"
+	"strings"
 )
 
 // The memory budget of processing one response.
@@ -19,7 +23,11 @@ import (
 //
 //   - processingMemoryFactor times the size cap, and
 //   - half of the memory still free under the Go memory limit (GOMEMLIMIT, which the chart sets
-//     from the container's limit): so the child fits the pod.
+//     from the container's limit): so the child fits the pod, and
+//   - on cgroup v2, half of what the container really has left (memory.max less what it uses
+//     other than file cache, see cgroupHeadroom), after the child's fixed part (childBaseBytes). The live heap under GOMEMLIMIT misses the
+//     controller's garbage, its runtime and the bodies waiting for their turn, and on cgroup v2
+//     the kubelet kills every process of a container that runs out, the controller too.
 const (
 	// processingMemoryFactor is how many times the size cap processing a response may use.
 	processingMemoryFactor = 30
@@ -125,7 +133,72 @@ func processingMemoryBudget(maxResponseBytes int64) (budget uint64, limitedByMem
 			budget, limitedByMemory = free/2, true
 		}
 	}
+	if headroom, ok := cgroupHeadroom(); ok {
+		free := uint64(0)
+		if headroom > childBaseBytes {
+			free = headroom - childBaseBytes
+		}
+		if free/2 < budget {
+			budget, limitedByMemory = free/2, true
+		}
+	}
 	return max(budget, minProcessingMemoryBudget), limitedByMemory
+}
+
+// childBaseBytes is what a processing child needs on top of its budget: the binary, the Go
+// runtime and the response body. Measured at 30-45 MiB on Linux.
+const childBaseBytes = 48 << 20
+
+// cgroupDir is where the container's own cgroup v2 files are; a variable for the tests.
+var cgroupDir = "/sys/fs/cgroup"
+
+// cgroupHeadroom is how much memory the container may still use, from cgroup v2: memory.max less
+// memory.current, not counting the file cache (memory.stat "file"), which the kernel frees before
+// it kills anything; the controller's own binary alone is tens of MiB of it. ok is false without
+// cgroup v2 or without a limit (memory.max is "max").
+func cgroupHeadroom() (headroom uint64, ok bool) {
+	limit, ok := readCgroupBytes("memory.max")
+	if !ok {
+		return 0, false
+	}
+	used, ok := readCgroupBytes("memory.current")
+	if !ok {
+		return 0, false
+	}
+	if file, ok := cgroupStat("file"); ok && file < used {
+		used -= file
+	}
+	if used >= limit {
+		return 0, true
+	}
+	return limit - used, true
+}
+
+// cgroupStat is one field of the cgroup v2 memory.stat file, in bytes.
+func cgroupStat(field string) (uint64, bool) {
+	data, err := os.ReadFile(filepath.Join(cgroupDir, "memory.stat"))
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		name, value, found := strings.Cut(line, " ")
+		if found && name == field {
+			n, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			return n, err == nil
+		}
+	}
+	return 0, false
+}
+
+// readCgroupBytes reads one number of bytes from a cgroup v2 file. "max" (no limit), a missing
+// file or anything else that isn't a number gives ok false.
+func readCgroupBytes(name string) (uint64, bool) {
+	data, err := os.ReadFile(filepath.Join(cgroupDir, name))
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+	return n, err == nil
 }
 
 // warnIfNoMemoryLimit warns at startup that the processing budget has only the factor of the size
