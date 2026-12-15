@@ -44,8 +44,11 @@ twice counts once. Two limits apply to one object, for both annotations together
 - at most **50,000** distinct CIDRs in the result (the full AWS feed has about 18,000).
 
 Over either, the object is left as it is and keeps its last allowlist, which is never emptied.
-It gets a Warning Event `AllowlistTooLarge` that names the limit, and the controller logs a
-warning. Without these limits, one annotation naming a large group a few thousand times needed
+An object that has **no allowlist from the controller yet** (for example a new one, over a limit
+from the start) gets the deny-all address `127.0.0.2/32` instead, as for a name that doesn't
+exist, so it isn't left open. A merged policy always keeps its last state: denying everything
+there would cut off the other routes of the group. Either way, the object gets a Warning Event
+`AllowlistTooLarge` that names the limit, and the controller logs a warning. Without these limits, one annotation naming a large group a few thousand times needed
 gigabytes, and could OOM-kill the controller. Both are constants, not flags.
 
 ## Status
@@ -266,8 +269,9 @@ Key properties:
   and 25,000 keeps both under about 1.25 MB. Select what you need with `cel` rather than raising
   the limit. An Ingress reaches its limit much earlier: all its annotations together may be at
   most 256 KiB, roughly 13,000 to 15,000 IPv4 CIDRs in `whitelist-source-range`, fewer for IPv6.
-  Over it, the Ingress keeps its last allowlist and gets a Warning Event `AllowlistTooLarge`; it
-  isn't retried, as the API server would refuse it every time.
+  Over it, the Ingress keeps its last allowlist (or, without one yet, gets the deny-all address)
+  and a Warning Event `AllowlistTooLarge`; it isn't retried, as the API server would refuse it
+  every time.
 - **The cost limit measures CPU, not memory.** It stops most expensive expressions within
   milliseconds. What it misses, the processing child's time and memory limits stop.
 - **Memory: a real feed needs about 15x its size, a hostile body 100x.** The AWS feed (2.6 MiB)

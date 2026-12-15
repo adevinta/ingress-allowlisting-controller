@@ -46,6 +46,13 @@ type L4PolicyWriter interface {
 	Delete(ctx context.Context, gateway *gatewayApiv1.Gateway) error
 }
 
+// L4PolicyReader is an optional extension of L4PolicyWriter: HasPolicy reports whether the
+// Gateway has a policy this writer wrote. A Gateway whose allowlist is too large keeps that one;
+// without one it gets a deny-all policy.
+type L4PolicyReader interface {
+	HasPolicy(ctx context.Context, gateway *gatewayApiv1.Gateway) (bool, error)
+}
+
 // L7PolicyWriter creates route-level (L7) allow policies.
 type L7PolicyWriter interface {
 	Apply(ctx context.Context, scheme *runtime.Scheme, route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway, ips, hosts, paths []string) error

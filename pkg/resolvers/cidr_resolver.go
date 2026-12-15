@@ -325,26 +325,51 @@ func (r *CidrResolver) GetCidrsFromObjectWithCache(ctx context.Context, object c
 	if okCidrAnnotation {
 		namespacedCIDRResolver := &NamespacedCIDRResolver{Client: r.Client}
 		if err := getIpsFromAnnotation(ctx, allowlistedGroups, namespacedCIDRResolver, object, r.Client, r.Recorder, cache, &groups, collected); err != nil {
-			return []string{}, r.reportTooLarge(ctx, object, kind, err)
+			return r.reportTooLarge(ctx, object, kind, err)
 		}
 	}
 	if okClusterCidrAnnotation {
 		clusterCIDRResolver := &ClusterCIDRResolver{Client: r.Client}
 		if err := getIpsFromAnnotation(ctx, allowlistedClusterGroups, clusterCIDRResolver, object, r.Client, r.Recorder, cache, &groups, collected); err != nil {
-			return []string{}, r.reportTooLarge(ctx, object, kind, err)
+			return r.reportTooLarge(ctx, object, kind, err)
 		}
 	}
 	return collected.sorted(), nil
 }
 
-// reportTooLarge logs and records a Warning Event for an ErrAllowlistTooLarge, and returns err as
-// it is. Other errors are only returned.
-func (r *CidrResolver) reportTooLarge(ctx context.Context, object client.Object, kind string, err error) error {
+// reportTooLarge logs and records a Warning Event for an ErrAllowlistTooLarge. An object with an
+// allowlist keeps it: err is returned as it is, and the caller writes nothing. An object without
+// one yet (see WithAllowlistExists) would stay open, so it gets the deny-all address instead, as
+// for a name that doesn't exist. Other errors are only returned.
+func (r *CidrResolver) reportTooLarge(ctx context.Context, object client.Object, kind string, err error) ([]string, error) {
 	if !errors.Is(err, ErrAllowlistTooLarge) {
-		return err
+		return []string{}, err
+	}
+	if exists, ok := ctx.Value(allowlistExistsKey{}).(func(context.Context) (bool, error)); ok {
+		has, existsErr := exists(ctx)
+		if existsErr != nil {
+			return []string{}, existsErr
+		}
+		if !has {
+			msg := fmt.Sprintf("allowlist denies every client: %v, and it has no allowlist yet to keep. Name fewer or smaller CIDRs objects", err)
+			log.DefaultLogger.WithContext(ctx).Warnf("%s %s/%s: %s", kind, object.GetNamespace(), object.GetName(), msg)
+			r.WarningEvent(object, AllowlistTooLargeReason, "LookupAllowListingGroup", msg)
+			return []string{DenyAllCIDR}, nil
+		}
 	}
 	msg := fmt.Sprintf("allowlist not updated, it keeps its last CIDRs: %v. Name fewer or smaller CIDRs objects", err)
 	log.DefaultLogger.WithContext(ctx).Warnf("%s %s/%s: %s", kind, object.GetNamespace(), object.GetName(), msg)
 	r.WarningEvent(object, AllowlistTooLargeReason, "LookupAllowListingGroup", msg)
-	return err
+	return []string{}, err
+}
+
+type allowlistExistsKey struct{}
+
+// WithAllowlistExists returns a context in which an allowlist that is too large is replaced by the
+// deny-all address when exists reports that the object has no allowlist written by the controller
+// yet: a new object over a limit would otherwise stay open. exists is called only then. Without it,
+// an allowlist that is too large always keeps the last one (ErrAllowlistTooLarge), e.g. in a merged
+// policy, where denying everything would cut off the other routes too.
+func WithAllowlistExists(ctx context.Context, exists func(context.Context) (bool, error)) context.Context {
+	return context.WithValue(ctx, allowlistExistsKey{}, exists)
 }

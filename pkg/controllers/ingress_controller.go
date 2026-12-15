@@ -75,12 +75,21 @@ func (r *IngressReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	if err := apivalidation.ValidateAnnotationsSize(updatedIngress.Annotations); err != nil {
 		// The API server would refuse the update, and every retry the same way: the Ingress keeps
 		// its last allowlist, and its owner is told why. Editing the annotation or the CIDRs
-		// objects reconciles it again.
-		msg := fmt.Sprintf("allowlist not updated, it keeps its last CIDRs: the %s annotation would be %d bytes, more than all annotations of an object may have together (%v). Name fewer or smaller CIDRs objects",
-			whitelistAnnotation, len(updatedIngress.Annotations[whitelistAnnotation]), err)
+		// objects reconciles it again. An Ingress without one yet would stay open, so it gets the
+		// deny-all address instead.
+		size := len(updatedIngress.Annotations[whitelistAnnotation])
+		if originalWhitelist != "" {
+			msg := fmt.Sprintf("allowlist not updated, it keeps its last CIDRs: the %s annotation would be %d bytes, more than all annotations of an object may have together (%v). Name fewer or smaller CIDRs objects",
+				whitelistAnnotation, size, err)
+			log.Warnf("Ingress %s: %s", ingressMetadata.GetName(), msg)
+			r.CidrResolver.WarningEvent(&netV1Ingress, resolvers.AllowlistTooLargeReason, "UpdateIngress", msg)
+			return ctrl.Result{}, nil
+		}
+		msg := fmt.Sprintf("allowlist denies every client: the %s annotation would be %d bytes, more than all annotations of an object may have together (%v), and it has no allowlist yet to keep. Name fewer or smaller CIDRs objects",
+			whitelistAnnotation, size, err)
 		log.Warnf("Ingress %s: %s", ingressMetadata.GetName(), msg)
 		r.CidrResolver.WarningEvent(&netV1Ingress, resolvers.AllowlistTooLargeReason, "UpdateIngress", msg)
-		return ctrl.Result{}, nil
+		updatedIngress.Annotations[whitelistAnnotation] = resolvers.DenyAllCIDR
 	}
 
 	log.Infof("Ingress %s allowlist changed; updating whitelist-source-range...", ingressMetadata.GetName())
@@ -94,6 +103,8 @@ func (r *IngressReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 }
 
 func (r *IngressReconciler) reconcileIngress(ctx context.Context, ingressMeta netv1.Ingress) (netv1.Ingress, error) {
+	hasAllowlist := ingressMeta.Annotations["nginx.ingress.kubernetes.io/whitelist-source-range"] != ""
+	ctx = resolvers.WithAllowlistExists(ctx, func(context.Context) (bool, error) { return hasAllowlist, nil })
 	allowedIps, err := r.CidrResolver.GetCidrsFromObject(ctx, &ingressMeta)
 	if errors.Is(err, resolvers.ErrAnnotationNotFound) {
 		return ingressMeta, err

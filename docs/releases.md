@@ -48,6 +48,12 @@ Find the labelled ones with
 `kubectl get authorizationpolicies,middlewares -A -l 'app.kubernetes.io/managed-by=ingress-allowlisting-controller,!<prefix>/owner-kind'`;
 a Gateway policy without labels is named after its Gateway and has it as owner.
 
+**A new object whose allowlist is too large is denied** from the release after v0.6.2. An object
+over the 64-name or 50,000-CIDR limit (or an Ingress whose annotation would be over 256 KiB)
+that has no allowlist from the controller yet gets the deny-all address `127.0.0.2/32`, with the
+`AllowlistTooLarge` Event; before, it got nothing and, as an Ingress, Service, Gateway or route,
+stayed open. An object that has an allowlist keeps it, as before.
+
 **The controller watches namespaces** from the release after v0.6.2, with HTTPRoute support
 enabled. It needs `list` and `watch` on `namespaces` (before, `get`): the chart's ClusterRole has
 them; with your own RBAC, add them, or the controller stops at startup (`RBAC preflight failed`). The watch holds
