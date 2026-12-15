@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	log "github.com/adevinta/go-log-toolkit"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/util/retry"
@@ -194,10 +196,14 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 		}
 	}
 
-	// Build Istio rules: one Rule per unique CIDR set.
+	// Build Istio rules: one Rule per unique CIDR set. Sorted, so the policy doesn't depend on the order
+	// of siblings: they come from the cache, whose lists are in map order. Otherwise the same group
+	// gave its rules in another order on each reconcile, so every sibling saw a change and wrote it.
+	sort.Strings(cidrKeys)
 	var rules []*istioApiSecurityV1.Rule
 	for _, ck := range cidrKeys {
 		cg := byCIDR[ck]
+		sort.Strings(cg.hostKeys)
 		rule := &istioApiSecurityV1.Rule{
 			From: []*istioApiSecurityV1.Rule_From{
 				{Source: &istioApiSecurityV1.Source{RemoteIpBlocks: cg.cidrs}},
@@ -224,15 +230,23 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 		rules = append(rules, rule)
 	}
 
-	// Wrap in RetryOnConflict because sibling HTTPRoutes in the same merge group can reconcile
-	// concurrently: both call CreateOrUpdate on the same AuthorizationPolicy, one wins and bumps
-	// resourceVersion, the other gets a 409 conflict on Update. Re-creating the policy object
-	// inside the retry func ensures each attempt does a fresh Get with the latest resourceVersion.
-	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+	// Every sibling writes this same policy, one reconcile after another, when a change enqueues them
+	// all (e.g. a ClusterCIDRs they name). The cache can still have the version the previous sibling
+	// just replaced: the update then conflicts (409), or a create finds it already there. Retrying
+	// from the cache would only conflict again, so a retry reads the policy from the API: it then
+	// usually finds it already equal to what this sibling wants, and writes nothing.
+	reader := client.Reader(w.client)
+	err := retry.OnError(retry.DefaultRetry, func(err error) bool {
+		return apierrors.IsConflict(err) || apierrors.IsAlreadyExists(err)
+	}, func() error {
 		policy := &istiosecurityv1.AuthorizationPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: MergedPolicyName(w.annotationPrefix, gateway.Name, mergeKey), Namespace: gateway.Namespace},
 		}
-		op, err := createOrUpdatePolicy(ctx, w.client, policy, func() error {
+		read := reader
+		if w.apiReader != nil {
+			reader = w.apiReader // for the next attempt, if this one conflicts
+		}
+		op, err := createOrUpdatePolicyReading(ctx, read, w.client, policy, func() error {
 			// The name is built from user-chosen parts, so an AP of that name can exist (e.g. an
 			// admin-authored one). Only the merged AP of this group may be taken over;
 			// ResourceVersion is set only when the AP exists.

@@ -25,6 +25,16 @@ type IstioL7Writer struct {
 	managedBy        string
 	annotationPrefix string
 	cidrResolver     resolvers.CidrResolver
+	// apiReader reads a merged policy again after a conflict (see SetAPIReader). Nil: the client.
+	apiReader client.Reader
+}
+
+// SetAPIReader sets the reader a merged policy is read with again when writing it conflicts: the API
+// reader, not the cache. The routes of a merge group are reconciled one after another, and each
+// writes the same merged policy: the cache can still have the version the previous route just
+// replaced, so retrying from the cache conflicts again.
+func (w *IstioL7Writer) SetAPIReader(r client.Reader) {
+	w.apiReader = r
 }
 
 // NewIstioL7Writer returns a new IstioL7Writer.

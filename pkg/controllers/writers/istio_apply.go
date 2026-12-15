@@ -17,8 +17,14 @@ import (
 // internal fields differ even between a copy and its original, so it sent an Update for every
 // policy on every reconcile, also when nothing had changed.
 func createOrUpdatePolicy(ctx context.Context, c client.Client, policy *istiosecurityv1.AuthorizationPolicy, mutate func() error) (controllerutil.OperationResult, error) {
+	return createOrUpdatePolicyReading(ctx, c, c, policy, mutate)
+}
+
+// createOrUpdatePolicyReading is createOrUpdatePolicy reading the existing policy with reader, e.g.
+// the API reader after a conflict, when the cache may still have the version that was just replaced.
+func createOrUpdatePolicyReading(ctx context.Context, reader client.Reader, c client.Client, policy *istiosecurityv1.AuthorizationPolicy, mutate func() error) (controllerutil.OperationResult, error) {
 	key := client.ObjectKeyFromObject(policy)
-	if err := c.Get(ctx, key, policy); err != nil {
+	if err := reader.Get(ctx, key, policy); err != nil {
 		if !apierrors.IsNotFound(err) {
 			return controllerutil.OperationResultNone, err
 		}
