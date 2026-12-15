@@ -157,6 +157,19 @@ func hasTraefikFilter(filters []gatewayApiv1.HTTPRouteFilter, mwName string) boo
 	return false
 }
 
+// ListForRoute implements L7PolicyWriter: the Middlewares of one route.
+func (w *TraefikL7Writer) ListForRoute(ctx context.Context, managedBy, routeNamespace, routeName string) ([]client.Object, error) {
+	list := &TraefikMiddlewareList{}
+	if err := w.client.List(ctx, list, ownedBy(w.annotationPrefix, managedBy, routeNamespace, routeName)...); err != nil {
+		return nil, err
+	}
+	var result []client.Object
+	for i := range list.Items {
+		result = append(result, &list.Items[i])
+	}
+	return keepKinds(result, w.annotationPrefix, OwnerKindHTTPRoute), nil
+}
+
 // ListManaged returns all Traefik Middlewares managed by this controller.
 func (w *TraefikL7Writer) ListManaged(ctx context.Context, managedBy string) ([]client.Object, error) {
 	list := &TraefikMiddlewareList{}
