@@ -95,7 +95,7 @@ spec:
   service that isn't HTTP, a malformed header, the names of a certificate. Two texts are kept:
   `the request was refused: <control>` when an access control refused it, and `the request took
   longer than the fetch timeout`. The controller log has the details, in a warning naming the
-  source
+  source. At most 2,048 bytes
 - `cel` — a [CEL](https://github.com/google/cel-spec) expression that transforms the HTTP
   response body into a `[]string` of CIDRs. It has CEL's standard library without `matches()`:
   one call of a regular expression runs in input length times pattern size, and neither the cost
@@ -238,6 +238,7 @@ status and the reason is reported in its `UpToDate` condition.
 | Entries | 25,000 | Distinct CIDRs one source may give, after dropping what isn't a CIDR or IP |
 | Processing memory | 30x the cap, or half the free memory | How much the heap may grow while a response is decoded. See below. Not a flag |
 | Nesting depth | 32 levels | How deeply the decoded response (JSON or YAML) may nest maps and lists. A constant, not a flag |
+| Field lengths | `uri` 2,048, `cel` 4,096, `jsonPath` 1,024 bytes | Set in the CRD: the API server refuses a longer value when the object is created or updated |
 | YAML aliases | refused | A response with a YAML alias (`*name`) fails. Anchors (`&name`) that no alias uses are fine. Not a flag |
 | Mapping keys | 1,000 per mapping, no key twice | How many keys one mapping (JSON object) of the response may have, and a key defined twice in one mapping fails. A list of any length is fine. A constant, not a flag |
 | JSONPath expression | no `..`, unions up to 8 | What a `jsonPath` expression may do: no recursive descent (`..`) unless `--cidr-source-jsonpath-recursive-descents` allows it, and its unions (`[a,b]`) together at most 8 results per match. The union limit is a constant |

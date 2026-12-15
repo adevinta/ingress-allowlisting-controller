@@ -65,7 +65,8 @@ spec:
                         - data.ips (access a field)
                         - data.prefixes.filter(p, p.service == 'EC2').map(p, p.ip_prefix) (filter and map)
                         - data (return the data as-is if it's already a list of strings)
-                      If both CEL and JSONPath are specified, CEL takes precedence.
+                      If both CEL and JSONPath are specified, CEL takes precedence. At most 4096 bytes.
+                    maxLength: 4096
                     type: string
                   format:
                     default: YAML
@@ -116,7 +117,8 @@ spec:
                       as expected by the CIDRs status. This is deprecated in favor of CEL but kept for backward compatibility.
                       Note: JSONPath has limited support for complex expressions (e.g., && operator may not work).
                       For complex filtering, use CEL instead. Recursive descent (..) is not supported: name the
-                      path, e.g. {.prefixes[*].ip_prefix}.
+                      path, e.g. {.prefixes[*].ip_prefix}. At most 1024 bytes.
+                    maxLength: 1024
                     type: string
                   uri:
                     description: |-
@@ -124,7 +126,8 @@ spec:
                       remote services.
                       The response should be a JSON array of strings, or transformable to a JSON array of strings
                       through CEL (Common Expression Language).
-                      The response status code must be 200.
+                      The response status code must be 200. At most 2048 bytes.
+                    maxLength: 2048
                     type: string
                 type: object
               requeueAfter:
