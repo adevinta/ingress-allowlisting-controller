@@ -19,8 +19,8 @@ import (
 )
 
 // nestedEqualityCEL compares lists of len(data.p) lists of len(data.p) lists in one call: the work
-// grows with the cube of the list, and neither the cost limit nor the CEL deadline sees inside the
-// call. 1,100 entries took 36 s in the controller itself.
+// grows with the cube of the list, and the cost limit doesn't see inside the call. 1,100 entries
+// took 36 s in the controller itself.
 const nestedEqualityCEL = "[data.p.map(x, data.p)].map(a, data.p.map(y, a)).all(b, b == b) ? [] : []"
 
 func numbersBody(n int) string {
@@ -191,16 +191,8 @@ func TestProcessingChildKeepsTheErrors(t *testing.T) {
 			err:   fmt.Errorf("%w: the source gives 30000, more than 25000", errTooManyEntries),
 			check: func(t *testing.T, rebuilt error) { assert.ErrorIs(t, rebuilt, errTooManyEntries) },
 		},
-		"memory": {
-			err: &processingMemoryError{budget: 64 << 20, configured: true, memoryLimit: 256 << 20, responseCap: 5 << 20},
-			check: func(t *testing.T, rebuilt error) {
-				var mem *processingMemoryError
-				require.ErrorAs(t, rebuilt, &mem)
-				assert.Equal(t, &processingMemoryError{budget: 64 << 20, configured: true, memoryLimit: 256 << 20, responseCap: 5 << 20}, mem)
-			},
-		},
 		"anything else": {
-			err:   errYAMLAlias,
+			err:   errors.New("something else"),
 			check: func(t *testing.T, rebuilt error) {},
 		},
 	}
@@ -256,7 +248,7 @@ func TestProcessingChildOptions(t *testing.T) {
 	valid := DefaultCIDRSourceOptions()
 	require.NoError(t, valid.Validate())
 	assert.Equal(t, 30*time.Second, valid.ProcessingTimeout)
-	assert.Zero(t, valid.ProcessingMemoryBytes, "the memory guard's budget by default")
+	assert.Zero(t, valid.ProcessingMemoryBytes, "the default budget")
 
 	for _, bad := range []CIDRSourceOptions{
 		func() CIDRSourceOptions { o := valid; o.ProcessingTimeout = 500 * time.Millisecond; return o }(),

@@ -97,12 +97,9 @@ spec:
   longer than the fetch timeout`. The controller log has the details, in a warning naming the
   source. At most 2,048 bytes
 - `cel` — a [CEL](https://github.com/google/cel-spec) expression that transforms the HTTP
-  response body into a `[]string` of CIDRs. It has CEL's standard library without `matches()`:
-  one call of a regular expression runs in input length times pattern size, and neither the cost
-  limit nor the deadline can stop a single call, so a short expression could hold the controller
-  for hours. Use `startsWith`, `endsWith` or `contains`. With a `cel` expression, no string may be
-  longer than 4 KiB: in the response, in the expression, or built by it (see
-  [Resource limits](#resource-limits-on-remote-sources)). A mistake in the expression itself (a
+  response body into a `[]string` of CIDRs. It has CEL's whole standard library, `matches()`
+  included. An expression that is too expensive for the response is stopped by the cost limit or
+  by the [processing limits](#processing-in-a-child-process). A mistake in the expression itself (a
   compile error) is shown as it is in the `UpToDate` condition. An expression that fails while running on a
   response is shown there only as `failed to evaluate CEL expression: it failed on the response
   (the details are in the controller log)`, or `…: cost limit exceeded`, because the details can
@@ -234,15 +231,10 @@ status and the reason is reported in its `UpToDate` condition.
 | Fetch timeout | 30 s | Connecting, response headers and reading the body. Processing the response has its own limit, the next one |
 | Processing time | 30 s | Processing one response: the GitHub unwrap, decoding, CEL or JSONPath. It runs in a child process, which is killed at this limit, whatever it is doing. See [Processing in a child process](#processing-in-a-child-process) |
 | Response size | 5 MiB | Bytes read from the response body |
-| CEL cost | 1,000,000 | Estimated cost (roughly: operations) of one CEL evaluation. Copies and comparisons of strings are charged by their bytes, a tenth per byte |
-| CEL strings | 4 KiB | The longest string a `cel` expression may work with: in the response, as a literal, or built with `+`, `bytes()` or `string()`. A constant, not a flag |
+| CEL cost | 1,000,000 | Estimated cost (roughly: operations) of one CEL evaluation, as cel-go counts it. It stops most expensive expressions in milliseconds; the processing limits stop the rest |
 | Entries | 25,000 | Distinct CIDRs one source may give, after dropping what isn't a CIDR or IP |
 | Processing memory | 30x the cap, or half the free memory | How much memory processing one response may use, in its child process. See below and [Processing in a child process](#processing-in-a-child-process) |
-| Nesting depth | 32 levels | How deeply the decoded response (JSON or YAML) may nest maps and lists. A constant, not a flag |
 | Field lengths | `uri` 2,048, `cel` 4,096, `jsonPath` 1,024 bytes | Set in the CRD: the API server refuses a longer value when the object is created or updated |
-| YAML aliases | refused | A response with a YAML alias (`*name`) fails. Anchors (`&name`) that no alias uses are fine. Not a flag |
-| Mapping keys | 1,000 per mapping, no key twice | How many keys one mapping (JSON object) of the response may have, and a key defined twice in one mapping fails. A list of any length is fine. A constant, not a flag |
-| JSONPath expression | no `..`, unions up to 8 | What a `jsonPath` expression may do: no recursive descent (`..`) unless `--cidr-source-jsonpath-recursive-descents` allows it, and its unions (`[a,b]`) together at most 8 results per match. The union limit is a constant |
 
 Like the breadth guard, these are **guardrails against broken or misbehaving feeds, not a defence
 against a hostile endpoint**. Pointing `location.uri` at a server you do not trust is still a
@@ -257,61 +249,13 @@ Key properties:
   expression (`data.prefixes.filter(...).map(...)`) over ~10,000 prefixes costs about 130,000,
   so the cost limit leaves roughly 7x headroom. A nested comprehension over the same feed is
   aborted in well under a second instead of running for minutes.
-- **Nesting depth and JSONPath.** The YAML decoder accepts 10,000 levels, and JSONPath has no cost
-  limit. A repeated union term (`[0,0,0]`) returns the same value several times, and chained
-  unions multiply. So a response nested more than 32 levels is refused before any expression runs
-  (AWS's `ip-ranges.json` is 3 levels deep, GitHub's `/meta` 4), and so is a `jsonPath` with unions
-  that multiply the results by more than 8. The condition says which; it names the expression,
-  which is the author's own text, never the response. For anything more, use `cel`: it has the cost
-  limit. The depth limit applies to CEL too.
-- **Strings a CEL expression works with are at most 4 KiB.** Comparing strings (`in`, `==`, `<`)
-  reads them byte by byte, cel-go charges a comparison one entry of the list or 1, and the deadline
-  is only looked at between iterations of a comprehension. So with two strings of 2.4 MB in the
-  response, `data.big2 in data.list.map(x, data.big)` read gigabytes in one call that nothing could
-  interrupt, and 50 of them in a loop ran 25 seconds. Now a response with a longer string fails
-  when a `cel` is set (`the response has a string of N bytes, at most 4096 are accepted with a cel
-  expression`; the text names the length, never the string), so does an expression with a longer
-  literal, and building a longer one stops the evaluation with `cost limit exceeded`. Comparisons
-  are also charged by the bytes they read, a tenth per byte as for copies, so the cost limit
-  bounds how much an expression compares. Real feeds have strings of a few dozen bytes. Without a
-  `cel` (plain YAML, `jsonPath`, CSV), long strings are not limited by this.
-- **No recursive descent (`..`) in JSONPath.** client-go's `..` walks every byte of every string of
-  the response as if it were a list, so `{..ip_prefix}` on a response with one 4 MiB string takes
-  610 MB, within every other limit. An expression with `..` is refused with
-  `recursive descent (..) is not supported`. Name the path instead; for the known feeds it gives the
-  same CIDRs:
-
-  | Feed | `jsonPath` |
-  |---|---|
-  | AWS `ip-ranges.json`, IPv4 | `{.prefixes[*].ip_prefix}` |
-  | AWS, IPv4 and IPv6 | `{.prefixes[*].ip_prefix}{.ipv6_prefixes[*].ipv6_prefix}` |
-  | AWS, one service | `{.prefixes[?(@.service=="CLOUDFRONT")].ip_prefix}` |
-  | CircleCI `ip-ranges-list.json`, all lists | `{.IPRanges.*}` |
-  | A list under one key, e.g. `{"ips": [...]}` | `{.ips}` |
-
-  For a feed whose depth varies, use `cel`.
-
-  **An admin can allow it** with `--cidr-source-jsonpath-recursive-descents` (Helm:
-  `cidrSource.jsonPathRecursiveDescents`): how many `..` one expression may use, from 0, the
-  default, to 3. Then every source in the cluster may use them, so plan the memory for the worst
-  response, not for your feeds:
-  - one `..` needs about **150 bytes of memory per byte of string** in the response: about 750 MB
-    for a 5 MiB response (`maxResponseBytes`), on top of what decoding it takes;
-  - each further `..` multiplies that by the depth of the response (up to 32 levels);
-  - so raise `resources.limits.memory` with it, or lower `maxResponseBytes` (1 MiB: about 150 MB
-    for one `..`). The controller logs a warning at startup when the flag is above 0.
-- **YAML aliases are refused.** Each alias builds its anchored value again, and a `!!binary` value
-  is even base64-decoded into a new string each time. So a response of 1.5 MB with one large value
-  aliased 4,000 times needs gigabytes. That happens after the whole body is read, where the
-  processing-memory check no longer looks, and the YAML decoder's own check counts aliases, not
-  their size. JSON can't have aliases, and no feed needs them: write the values out instead.
-- **Mapping keys.** The YAML decoder compares every key of a mapping with every later one, so its
-  time grows with the square of the keys (40,000 keys took 2.5 seconds, a 5 MiB response of them
-  minutes), and for a key defined many times it keeps an error per pair (2,500 equal keys in 14 KB
-  took 500 MB). A mapping with more than 1,000 keys, or with a key defined twice, is refused
-  before that. Feeds have a few dozen keys per mapping at most: their entries are lists of small
-  mappings, which this doesn't limit. A key defined twice was already refused by the decoder; the
-  condition now says so without quoting the key.
+- **Expressions and responses are not restricted otherwise.** Any `cel` or `jsonPath` is
+  accepted (`matches()`, recursive descent `..`, any number of JSONPath blocks), and so is any
+  response that is valid JSON or YAML (aliases, deep nesting, long strings). What one of them
+  costs is bounded by the processing time and memory of the child process, whatever makes it
+  expensive. When it is too much, the condition says
+  `processing the response took longer than 30s: the expression may be too complex for this response`
+  or `…needs too much memory…`: simplify the expression, or use a smaller source.
 - **The entry limit protects the status.** The size cap bounds bytes, not entries: 1 MB of
   `- a.b.c.d` lines is about 100,000 CIDRs. The API server refuses an object larger than about
   1.5 MiB, so a status that large would fail every update, and the consumers (Ingress annotations,
@@ -326,8 +270,9 @@ Key properties:
 - **Memory: a real feed needs about 15x its size, a hostile body 100x.** The AWS feed (2.6 MiB)
   takes about 40 MiB to decode. A body of many tiny values (`[[],[],…]`) takes 70 to 110 times
   its size, so a 5 MiB one would take about 500 MiB, kill the pod, and kill it again at every
-  start. So decoding is guarded: if it makes the heap grow by more than the **smaller** of the two
-  below, the fetch fails and the last list stays (never less than 16 MiB):
+  start. So processing runs in a child process with a memory budget: if it needs more than the
+  **smaller** of the two below, the child stops, the fetch fails and the last list stays (never
+  less than 16 MiB):
   - **30 times `--cidr-source-max-response-bytes`**, and
   - **half of the free memory under `GOMEMLIMIT`**, so a small pod is protected too. The chart sets
     `GOMEMLIMIT` from the container's limit. Without it only the first applies, and the controller
@@ -358,14 +303,14 @@ network and no API calls.
   [processing-memory budget](#resource-limits-on-remote-sources) by default, or
   `--cidr-source-processing-memory-bytes` (Helm: `cidrSource.processingMemoryBytes`, at least
   16 MiB). On Linux it also asks to be the first process the out-of-memory killer picks, so a spike
-  too fast for its own check kills the child and not the controller. The condition is the same as
-  for the memory guard: `…needs too much memory: more than N MiB of memory to process…`.
+  too fast for its own check kills the child and not the controller. The condition says
+  `…needs too much memory: more than N MiB of memory to process…`.
 - **One at a time.** Responses are still processed one at a time, so a source can make the others
   wait at most the processing time. A source that keeps failing is
   [retried less and less often](#retrying-a-failed-fetch).
-- **Everything else stays.** The CEL cost limit, the string, JSONPath and YAML limits and the entry
-  limit still apply inside the child, and stop most cases in milliseconds. The child's limits are
-  for what they miss.
+- **What else applies inside the child:** the CEL cost limit, which stops most expensive
+  expressions in milliseconds, and the entry limit. Nothing else limits an expression or a
+  response: the child's time and memory cover whatever makes processing expensive.
 - **Cost:** starting the child takes some tens of milliseconds per fetch, at most every 5 minutes
   per source. The controller logs how long processing took in its debug line
   `fetched external CIDR source` (`processing`).
@@ -402,7 +347,7 @@ including the removal of a CIDR from its feed.
 
 - **Only the waiting is parallel.** A response is read in full first, within the fetch timeout.
   Decoding it, JSONPath and CEL then run one at a time, across both controllers: the
-  [processing-memory guard](#resource-limits-on-remote-sources) counts on the memory that is free
+  [processing-memory budget](#resource-limits-on-remote-sources) counts on the memory that is free
   when it starts, and two at once would each count on the same memory.
 - **Memory:** each fetch can hold one response of up to `--cidr-source-max-response-bytes` while
   it waits for its turn, so 4 hold up to 20 MiB at the default size cap.
@@ -611,7 +556,6 @@ cidrSource:
   maxResponseBytes: 5242880      # raise resources.limits.memory with it (~25-30x)
   celCostLimit: 1000000
   maxEntries: 25000
-  jsonPathRecursiveDescents: 0   # see "No recursive descent"; more needs much more memory
   retryInterval: 5m              # see "Retrying a failed fetch"
   concurrentFetches: 4           # see "Slow sources and concurrent fetches"
   processingTimeout: 30s         # see "Processing in a child process"
@@ -628,7 +572,7 @@ Every key is optional; an unset key keeps the default. Things to know:
   affect how Ingress, Service, NetworkPolicy or Gateway objects consume the result.
 - **Invalid values stop the controller at startup.** A mask outside 1–32 (IPv4) or 1–128 (IPv6),
   a zero/negative timeout, size, cost limit, entry limit or retry interval, a negative apply delay,
-  a number of recursive descents outside 0–3, a number of concurrent fetches outside 1–64, a processing timeout outside 1s–10m, a processing memory below 16 MiB (other than 0), or an allowlist entry that is not `scheme://host[:port]`
+  a number of concurrent fetches outside 1–64, a processing timeout outside 1s–10m, a processing memory below 16 MiB (other than 0), or an allowlist entry that is not `scheme://host[:port]`
   (a wildcard, a path, credentials, another scheme, or `http://` without `--cidr-source-allow-insecure-http`) is rejected with a message naming the problem.
   Zero is *not* a way to switch a protection off, and it is not silently replaced by the default.
   The apply delay is the exception: it is off by default, and `0` keeps it off.
@@ -664,7 +608,6 @@ Every key is optional; an unset key keeps the default. Things to know:
 | `--cidr-source-processing-memory-bytes` | `0` *(the processing-memory budget)* | Maximum memory for processing one remote source's response, in its child process. 0 uses 30x `--cidr-source-max-response-bytes` or half of the free memory under `GOMEMLIMIT`, whichever is smaller. At least 16 MiB when set. |
 | `--cidr-source-max-response-bytes` | `5242880` | Maximum size of a remote source response body (5 MiB). A larger body fails the fetch; it is never truncated. Decoding may use up to 30x this in memory (see [Resource limits](#resource-limits-on-remote-sources)). |
 | `--cidr-source-cel-cost-limit` | `1000000` | Maximum estimated cost of one CEL expression evaluated on a remote source. |
-| `--cidr-source-jsonpath-recursive-descents` | `0` *(refused)* | How many recursive descents (`..`) a `jsonPath` expression may use, 0 to 3. Each needs about 150 bytes of memory per byte of string in the response, times the depth for each further one: raise the memory limit with it. See [No recursive descent](#resource-limits-on-remote-sources). |
 | `--cidr-source-max-entries` | `25000` | Maximum number of distinct CIDRs one remote source may give. More fail the fetch, and the last-known-good list is kept. See [Resource limits](#resource-limits-on-remote-sources). |
 | `--cidr-source-retry-interval` | `5m` | How soon a failed remote fetch is first retried. A source that keeps failing is then retried after as long as it has been failing, up to 1h (or this interval, if longer). See [Retrying a failed fetch](#retrying-a-failed-fetch). |
 | `--cidr-source-concurrent-fetches` | `4` | How many remote sources of one kind (`CIDRs`, `ClusterCIDRs`) are fetched at the same time, 1 to 64. Responses are still processed one at a time. Each fetch can hold one response of up to `--cidr-source-max-response-bytes` while it waits. See [Slow sources and concurrent fetches](#slow-sources-and-concurrent-fetches). |

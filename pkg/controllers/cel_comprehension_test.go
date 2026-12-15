@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
 )
 
 // TestCELLongComprehensionIsStoppedFast verifies that a comprehension over a long list reaches the
@@ -32,7 +34,7 @@ func TestCELLongComprehensionIsStoppedFast(t *testing.T) {
 		`data.list.filter(x, x == 0).size() > 0 ? ["192.0.2.1"] : []`,
 	} {
 		start := time.Now()
-		_, err := runCEL(b.String(), expression)
+		_, err := applyProcessorWithCostLimit(strings.NewReader(b.String()), ipamv1alpha1.Processing{CEL: expression}, defaultCELCostLimit)
 		assert.EqualError(t, err, "failed to evaluate CEL expression: cost limit exceeded", expression)
 		assert.Less(t, time.Since(start), bound, expression)
 	}

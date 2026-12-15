@@ -119,10 +119,6 @@ cidrSource: {}
   #                               # Needs ~25-30x in pod memory: raise resources.limits.memory with it
   # celCostLimit: 1000000         # max estimated cost of one CEL evaluation
   # maxEntries: 25000             # max distinct CIDRs of one source; more fail the fetch
-  # jsonPathRecursiveDescents: 0  # how many `..` a jsonPath may use (0-3); 0 refuses them.
-  #                               # Needs ~150x the response's string bytes in memory (750 MB for
-  #                               # 5 MiB), times its depth for each further one: raise
-  #                               # resources.limits.memory with it, or lower maxResponseBytes
   # retryInterval: 5m             # how soon a failed fetch is first retried; then less often, up to 1h
   # concurrentFetches: 4          # sources of one kind fetched at the same time (processed one at a time)
   # processingTimeout: 30s        # time to process one response (decoding, CEL, JSONPath), in a child

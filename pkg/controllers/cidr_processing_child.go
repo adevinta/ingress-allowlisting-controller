@@ -15,8 +15,10 @@ package controllers
 //     watchdog kills the child, not the controller.
 //
 // The child does no network and no API calls: the controller fetches, caps and reads the body,
-// and does everything after (the breadth check, the status). All the other limits (the CEL cost
-// limit, the string caps, the JSONPath and YAML checks, the memory guard) still run in the child.
+// and does everything after (the breadth check, the status). Inside the child, only the CEL cost
+// limit and the entry cap apply: the first stops most expensive expressions in milliseconds, the
+// second protects the status. Everything else an expression or a response can do costs at most
+// the child's time and memory.
 
 import (
 	"bufio"
@@ -71,18 +73,11 @@ var processingChildCommand = func(ctx context.Context) (*exec.Cmd, error) {
 type processingRequest struct {
 	Processing ipamv1alpha1.Processing `json:"processing"`
 	// GitHubMediaType is the x-github-media-type header of the response, for getHTTPResponseBody.
-	GitHubMediaType  string        `json:"githubMediaType,omitempty"`
-	CELCostLimit     uint64        `json:"celCostLimit"`
-	CELTimeout       time.Duration `json:"celTimeout"`
-	JSONPathDescents int           `json:"jsonPathDescents"`
-	MaxResponseBytes int64         `json:"maxResponseBytes"`
-	MaxEntries       int           `json:"maxEntries"`
+	GitHubMediaType string `json:"githubMediaType,omitempty"`
+	CELCostLimit    uint64 `json:"celCostLimit"`
+	MaxEntries      int    `json:"maxEntries"`
 	// MemoryBudget is how much the child may use; see memoryBudgetFor.
-	MemoryBudget     uint64 `json:"memoryBudget"`
-	LimitedByMemory  bool   `json:"limitedByMemory,omitempty"`
-	MemoryConfigured bool   `json:"memoryConfigured,omitempty"`
-	// MemoryLimit is the controller's Go memory limit, only for the log.
-	MemoryLimit int64 `json:"memoryLimit,omitempty"`
+	MemoryBudget uint64 `json:"memoryBudget"`
 }
 
 // processingResult is what the child writes to its stdout, as JSON.
@@ -101,12 +96,6 @@ type childError struct {
 	// Cause is what only the log may show: the cause of a CEL, YAML or JSONPath error can quote
 	// the response.
 	Cause string `json:"cause,omitempty"`
-	// For a memory error.
-	Budget           uint64 `json:"budget,omitempty"`
-	LimitedByMemory  bool   `json:"limitedByMemory,omitempty"`
-	MemoryConfigured bool   `json:"memoryConfigured,omitempty"`
-	MemoryLimit      int64  `json:"memoryLimit,omitempty"`
-	ResponseCap      int64  `json:"responseCap,omitempty"`
 }
 
 const (
@@ -117,18 +106,14 @@ const (
 	childErrorYAMLEmpty    = "yaml-empty"
 	childErrorJSONPathEval = "jsonpath-eval"
 	childErrorEntries      = "entries"
-	childErrorMemory       = "memory"
 )
 
 func encodeChildError(err error) *childError {
 	ce := &childError{Kind: childErrorPlain, Message: err.Error()}
-	var mem *processingMemoryError
 	var evalErr *celEvalError
 	var decodeErr *yamlDecodeError
 	var pathErr *jsonPathEvalError
 	switch {
-	case errors.As(err, &mem):
-		ce.Kind, ce.Budget, ce.LimitedByMemory, ce.MemoryConfigured, ce.MemoryLimit, ce.ResponseCap = childErrorMemory, mem.budget, mem.limitedByMemory, mem.configured, mem.memoryLimit, mem.responseCap
 	case errors.As(err, &evalErr):
 		var cancelled interpreter.EvalCancelledError
 		if errors.As(evalErr.cause, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded {
@@ -163,8 +148,6 @@ func (e *rebuiltError) Unwrap() error { return e.inner }
 func (ce *childError) err() error {
 	var inner error
 	switch ce.Kind {
-	case childErrorMemory:
-		inner = &processingMemoryError{budget: ce.Budget, limitedByMemory: ce.LimitedByMemory, configured: ce.MemoryConfigured, memoryLimit: ce.MemoryLimit, responseCap: ce.ResponseCap}
 	case childErrorCELCost:
 		inner = &celEvalError{cause: interpreter.EvalCancelledError{Message: ce.Cause, Cause: interpreter.CostLimitExceeded}}
 	case childErrorCELEval:
@@ -217,16 +200,7 @@ func processInChild(body io.Reader, req processingRequest) processingResult {
 	if err != nil {
 		return processingResult{Error: encodeChildError(err)}
 	}
-	guarded := newProcessingMemoryGuardWithBudget(unwrapped, req.MemoryBudget, req.LimitedByMemory, req.MemoryLimit, req.MaxResponseBytes)
-	guarded.configured = req.MemoryConfigured
-	values, err := applyProcessorWithLimits(guarded, req.Processing, processorLimits{
-		celCostLimit:     req.CELCostLimit,
-		celTimeout:       req.CELTimeout,
-		jsonPathDescents: req.JSONPathDescents,
-	})
-	if overBudget := guarded.exceeded(); overBudget != nil {
-		err = overBudget
-	}
+	values, err := applyProcessorWithCostLimit(unwrapped, req.Processing, req.CELCostLimit)
 	if err != nil {
 		return processingResult{Error: encodeChildError(err)}
 	}
@@ -264,8 +238,7 @@ func processMemoryBytes() uint64 {
 // watchMemory calls exceeded once the process uses more than budget above what it used when the
 // watch started, and sets the Go memory limit to the budget so the GC works hard before that.
 // What the runtime holds includes some garbage and free spans, so the watch allows a quarter more
-// than the memory guard, which counts live objects only and so speaks first when it can. It
-// returns a function that stops the watch.
+// than the budget. It returns a function that stops the watch.
 func watchMemory(budget uint64, exceeded func()) (stop func()) {
 	if budget == 0 {
 		return func() {}
@@ -337,7 +310,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 }
 
 // memoryBudgetFor is the memory budget of a child: --cidr-source-processing-memory-bytes when it
-// is set, otherwise the memory guard's budget, worked out here, where the controller's own memory
+// is set, otherwise the default processing budget, worked out here, where the controller's own memory
 // is known.
 func memoryBudgetFor(opts CIDRSourceOptions) (budget uint64, limitedByMemory, configured bool) {
 	if opts.ProcessingMemoryBytes > 0 {
@@ -353,18 +326,13 @@ func memoryBudgetFor(opts CIDRSourceOptions) (budget uint64, limitedByMemory, co
 func processInChildProcess(ctx context.Context, body []byte, githubMediaType string, processing ipamv1alpha1.Processing, opts CIDRSourceOptions) (cidrs []string, dropped int, err error) {
 	budget, limitedByMemory, configured := memoryBudgetFor(opts)
 	req := processingRequest{
-		Processing:       processing,
-		GitHubMediaType:  githubMediaType,
-		CELCostLimit:     opts.CELCostLimit,
-		CELTimeout:       maxCELEvalDuration,
-		JSONPathDescents: opts.JSONPathRecursiveDescents,
-		MaxResponseBytes: opts.MaxResponseBytes,
-		MaxEntries:       opts.MaxEntries,
-		MemoryBudget:     budget,
-		LimitedByMemory:  limitedByMemory,
-		MemoryConfigured: configured,
-		MemoryLimit:      currentMemoryLimit(),
+		Processing:      processing,
+		GitHubMediaType: githubMediaType,
+		CELCostLimit:    opts.CELCostLimit,
+		MaxEntries:      opts.MaxEntries,
+		MemoryBudget:    budget,
 	}
+	memoryLimit := currentMemoryLimit()
 	header, err := json.Marshal(req)
 	if err != nil {
 		return nil, 0, err
@@ -395,11 +363,11 @@ func processInChildProcess(ctx context.Context, body []byte, githubMediaType str
 	if errors.As(runErr, &exitErr) {
 		switch exitErr.ExitCode() {
 		case childExitMemory:
-			return nil, 0, &processingMemoryError{budget: budget, limitedByMemory: limitedByMemory, configured: configured, memoryLimit: req.MemoryLimit, responseCap: opts.MaxResponseBytes}
+			return nil, 0, &processingMemoryError{budget: budget, limitedByMemory: limitedByMemory, configured: configured, memoryLimit: memoryLimit, responseCap: opts.MaxResponseBytes}
 		case -1:
 			// Killed by a signal, and not by us: in a container that is the out-of-memory killer,
 			// which picks the child first (raiseOOMScore).
-			return nil, 0, &processingMemoryError{budget: budget, limitedByMemory: limitedByMemory, configured: configured, memoryLimit: req.MemoryLimit, responseCap: opts.MaxResponseBytes, killed: true}
+			return nil, 0, &processingMemoryError{budget: budget, limitedByMemory: limitedByMemory, configured: configured, memoryLimit: memoryLimit, responseCap: opts.MaxResponseBytes, killed: true}
 		}
 	}
 	if runErr != nil {

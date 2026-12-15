@@ -57,7 +57,7 @@ sources with
 and move them to https, or set `--cidr-source-allow-insecure-http` (Helm:
 `cidrSource.allowInsecureHTTP: true`).
 
-**YAML aliases are refused** from the release after v0.5.4. A source whose response uses a YAML
+**YAML aliases are refused** from the release after v0.5.4. Undone from the release after v0.5.12. A source whose response uses a YAML
 alias (`*name`) fails its fetch, keeps its last list, and its `UpToDate` condition says
 `the response uses YAML aliases (*name), which are not accepted`. JSON feeds are not affected. If
 you serve a YAML file of your own, write the aliased values out.
@@ -89,14 +89,14 @@ gets no access, as a `RegularExpression` path already did, and the route gets a 
 match the old reason. Find affected routes with
 `kubectl get events -A --field-selector reason=PathNotSupported`.
 
-**A CEL expression works only with strings of at most 4 KiB** from the release after v0.5.9. A
+**A CEL expression works only with strings of at most 4 KiB** from the release after v0.5.9. Undone from the release after v0.5.12. A
 source with a `cel` whose response has a longer string fails its fetch, keeps its last list, and
 its `UpToDate` condition says `the response has a string of N bytes, at most 4096 are accepted with
 a cel expression`; so does an expression with a longer literal. Building a longer string, and
 comparing many long strings, now count against the CEL cost limit. Sources without `cel` are not
 affected.
 
-**JSONPath recursive descent (`..`) is refused** from the release after v0.5.8. A source whose
+**JSONPath recursive descent (`..`) is refused** from the release after v0.5.8. Undone from the release after v0.5.12. A source whose
 `jsonPath` uses `..` fails its fetch, keeps its last list, and its `UpToDate` condition says
 `recursive descent (..) is not supported`. Name the path instead, e.g. `{.prefixes[*].ip_prefix}`
 for AWS (see [cidrs.md](cidrs.md)), or use `cel`. If you need it, an admin can allow it with
@@ -112,15 +112,26 @@ changes. Now the first start after the upgrade deletes them, and removes the Tra
 route that lost the label or the annotation. Before upgrading, check that every route that should
 keep its allowlist has the label.
 
-**A mapping in a response may have at most 1,000 keys** from the release after v0.5.5. A source
+**A mapping in a response may have at most 1,000 keys** from the release after v0.5.5. Undone from the release after v0.5.12. A source
 whose response has a larger mapping (JSON object) fails its fetch and keeps its last list; lists
 of any length are fine. A key defined twice in one mapping was already refused; the condition now
 says `the response has a mapping key defined twice`.
 
-**CEL `matches()` is removed** from the release after v0.5.4. An expression that uses it fails to
+**CEL `matches()` is removed** from the release after v0.5.4. Undone from the release after v0.5.12. An expression that uses it fails to
 compile: the source keeps its last list, and its `UpToDate` condition says
 `matches() is not available … use startsWith, endsWith or contains`. Find such sources with
 `kubectl get cidrs,clustercidrs -A -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} {.spec.location.cel}{"\n"}{end}' | grep 'matches('`.
+
+**The limits on expressions and responses are gone, and `--cidr-source-jsonpath-recursive-descents`
+with them** from the release after v0.5.12. Each response is processed in a child process with a
+time and a memory limit (since v0.5.12), which stops whatever makes processing too expensive, so
+the earlier limits are no longer needed: CEL `matches()` is back, JSONPath recursive descent (`..`)
+and any number of blocks or unions are accepted, and so are YAML aliases, mappings with more than
+1,000 keys, responses nested more than 32 levels, and strings over 4 KiB in CEL. The CEL cost
+limit is cel-go's own again, without the charges for copies and comparisons. What stays: the CEL
+cost limit, the size cap, the entry limit, the fetch timeout and the child's limits. **Remove
+`--cidr-source-jsonpath-recursive-descents` (Helm: `cidrSource.jsonPathRecursiveDescents`) before
+upgrading**: the flag no longer exists, and passing it stops the controller at startup.
 
 ## Images
 

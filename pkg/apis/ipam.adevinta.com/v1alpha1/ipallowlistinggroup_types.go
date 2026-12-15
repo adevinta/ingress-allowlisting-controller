@@ -58,8 +58,7 @@ type Processing struct {
 	// JSONPath is a JSONPath expression to convert the response to a list of CIDR string
 	// as expected by the CIDRs status. This is deprecated in favor of CEL but kept for backward compatibility.
 	// Note: JSONPath has limited support for complex expressions (e.g., && operator may not work).
-	// For complex filtering, use CEL instead. Recursive descent (..) is not supported: name the
-	// path, e.g. {.prefixes[*].ip_prefix}. At most 1024 bytes.
+	// For complex filtering, use CEL instead. At most 1024 bytes.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:MaxLength=1024
 	JSONPath string `json:"jsonPath,omitempty" yaml:"jsonPath,omitempty"`
