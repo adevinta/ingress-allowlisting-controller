@@ -1318,8 +1318,12 @@ func TestRequeueAfterMinimum(t *testing.T) {
 	}
 
 	result, got := reconcileWith(t, &metav1.Duration{Duration: time.Millisecond})
-	assert.Equal(t, time.Minute, result.RequeueAfter, "1ms is raised to the minimum")
-	assert.Equal(t, "All CIDRs are up to date (requeueAfter 1ms is below the minimum, refetched every 1m0s)", got.Status.Conditions[0].Message)
+	assert.Equal(t, 5*time.Minute, result.RequeueAfter, "1ms is raised to the minimum")
+	assert.Equal(t, "All CIDRs are up to date (requeueAfter 1ms is below the minimum, refetched every 5m0s)", got.Status.Conditions[0].Message)
+
+	result, got = reconcileWith(t, &metav1.Duration{Duration: time.Minute})
+	assert.Equal(t, 5*time.Minute, result.RequeueAfter, "1m, which the CRD allows, is raised too")
+	assert.Equal(t, "All CIDRs are up to date (requeueAfter 1m0s is below the minimum, refetched every 5m0s)", got.Status.Conditions[0].Message)
 
 	result, got = reconcileWith(t, &metav1.Duration{Duration: 15 * time.Minute})
 	assert.Equal(t, 15*time.Minute, result.RequeueAfter)
@@ -1330,7 +1334,7 @@ func TestRequeueAfterMinimum(t *testing.T) {
 
 	failing = true
 	result, _ = reconcileWith(t, &metav1.Duration{Duration: time.Millisecond})
-	assert.Equal(t, time.Minute, result.RequeueAfter, "a failed fetch is retried at the minimum too, not every millisecond")
+	assert.Equal(t, defaultRetryInterval, result.RequeueAfter, "a failed fetch is retried after the retry interval, not every millisecond")
 }
 
 // TestCIDRsReconcileFromGitHubResponsesWithoutContent verifies that api.github.com responses other

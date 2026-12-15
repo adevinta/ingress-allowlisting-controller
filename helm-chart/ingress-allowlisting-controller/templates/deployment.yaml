@@ -112,6 +112,9 @@ spec:
 {{- with .retryInterval }}
         - "--cidr-source-retry-interval={{ . }}"
 {{- end }}
+{{- with .concurrentFetches }}
+        - "--cidr-source-concurrent-fetches={{ . }}"
+{{- end }}
 {{- with .applyDelay }}
         - "--cidr-source-apply-delay={{ . }}"
 {{- end }}

@@ -123,7 +123,8 @@ cidrSource: {}
   #                               # Needs ~150x the response's string bytes in memory (750 MB for
   #                               # 5 MiB), times its depth for each further one: raise
   #                               # resources.limits.memory with it, or lower maxResponseBytes
-  # retryInterval: 5m             # how soon a failed fetch is retried (a shorter requeueAfter wins)
+  # retryInterval: 5m             # how soon a failed fetch is first retried; then less often, up to 1h
+  # concurrentFetches: 4          # sources of one kind fetched at the same time (processed one at a time)
   # applyDelay: 0s                # off by default. E.g. 24h: a CIDR new to a source waits in
   #                               # status.pending for 24h before it is used, against a compromised
   #                               # source. Only additions wait; removals apply right away.

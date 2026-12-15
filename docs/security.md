@@ -425,9 +425,11 @@ full behaviour.
 
 **Applies to:** `CIDRs`/`ClusterCIDRs` objects with a remote `location.uri` source.
 
-A remote fetch runs in the controller's single reconcile worker. A source that never answers,
-streams an enormous body, or is combined with a very expensive CEL expression would block every
-allowlist update in the cluster, or exhaust the pod's memory. The controller therefore applies a
+A remote fetch runs in one of a few reconcile workers (4 per kind,
+`--cidr-source-concurrent-fetches`), and responses are processed one at a time. A source that
+never answers, streams an enormous body, or is combined with a very expensive CEL expression
+would block every allowlist update in the cluster, or exhaust the pod's memory. A source that
+keeps failing is retried less and less often, up to every hour. The controller therefore applies a
 **30 s timeout** to connecting and reading the response, a **5 MiB cap** on the response body, a
 **cost limit** on CEL evaluation (which charges copies and comparisons of strings by their size,
 and a **4 KiB** limit on the strings an expression works with, as one comparison can't be
