@@ -10,9 +10,10 @@ package controllers
 // doing. So whatever a source and its expression do, they get one slot:
 //
 //   - time: the controller kills the child after --cidr-source-processing-timeout;
-//   - memory: the child exits once it uses more than its budget (watchMemory), and on Linux it
-//     asks to be the first process the out-of-memory killer picks, so a spike faster than the
-//     watchdog kills the child, not the controller.
+//   - memory: the child exits once it uses more than its budget (watchMemory). On Linux it also
+//     gets a hard limit (limitChildData): past it the Go runtime can't get more memory and the
+//     child stops, before the container runs out. That matters on cgroup v2, where the kernel's
+//     out-of-memory killer stops every process of the container, the controller too.
 //
 // The child does no network and no API calls: the controller fetches, caps and reads the body,
 // and does everything after (the breadth check, the status). Inside the child, only the CEL cost
@@ -32,6 +33,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"cel.dev/cel-go/interpreter"
@@ -49,6 +51,9 @@ const (
 	childExitBadRequest = 2
 	// childExitMemory is the exit code of a child that used more than its memory budget.
 	childExitMemory = 3
+	// childExitRuntime is the exit code of a Go program stopped by a fatal runtime error, such as
+	// running out of memory at its RLIMIT_DATA (see limitChildData and childOutOfMemory).
+	childExitRuntime = 2
 
 	// memoryWatchInterval is how often the child looks at its memory. Even a fast allocation
 	// (3 GB/s) gets only some tens of MiB past the budget before it is seen.
@@ -182,6 +187,7 @@ func RunProcessingChild(stdin io.Reader, stdout io.Writer) int {
 	}
 	stop := watchMemory(req.MemoryBudget, func() { os.Exit(childExitMemory) })
 	defer stop()
+	limitChildData(req.MemoryBudget)
 
 	if err := json.NewEncoder(stdout).Encode(processInChild(in, req)); err != nil {
 		fmt.Fprintf(os.Stderr, "writing the processing result: %v\n", err)
@@ -217,9 +223,11 @@ func processInChild(body io.Reader, req processingRequest) processingResult {
 	return processingResult{CIDRs: cidrs, Dropped: dropped}
 }
 
-// raiseOOMScore asks Linux to pick this process first when the container runs out of memory, so a
-// spike faster than watchMemory kills the child and not the controller. Raising it needs no
-// privilege. Elsewhere (and if /proc is not writable) it does nothing.
+// raiseOOMScore asks Linux to pick this process first when the container runs out of memory. On
+// cgroup v1, or with the kubelet's singleProcessOOMKill, that kills the child and not the
+// controller; on cgroup v2 the kubelet otherwise stops the whole container, which limitChildData
+// is there to prevent. Raising it needs no privilege. Elsewhere (and if /proc is not writable) it
+// does nothing.
 func raiseOOMScore() {
 	_ = os.WriteFile("/proc/self/oom_score_adj", []byte("1000"), 0)
 }
@@ -238,7 +246,8 @@ func processMemoryBytes() uint64 {
 // watchMemory calls exceeded once the process uses more than budget above what it used when the
 // watch started, and sets the Go memory limit to the budget so the GC works hard before that.
 // What the runtime holds includes some garbage and free spans, so the watch allows a quarter more
-// than the budget. It returns a function that stops the watch.
+// than the budget; on Linux the hard limit (limitChildData) stops whatever grows faster than the
+// watch looks. It returns a function that stops the watch.
 func watchMemory(budget uint64, exceeded func()) (stop func()) {
 	if budget == 0 {
 		return func() {}
@@ -263,6 +272,18 @@ func watchMemory(budget uint64, exceeded func()) (stop func()) {
 		}
 	}()
 	return func() { close(done) }
+}
+
+// childOutOfMemory says a child that stopped with a fatal runtime error (exit code 2) ran out of
+// memory at its hard limit (limitChildData). The runtime says so in several ways ("out of
+// memory", "cannot allocate memory", "out of memory allocating heap arena metadata"), and now and
+// then crashes with a SIGSEGV of its own where a mapping it needed was refused. That one starts
+// with "SIGSEGV: segmentation violation"; a nil pointer in Go code is a panic instead
+// ("panic: runtime error: ..."), and still counts as a crash.
+func childOutOfMemory(stderr string) bool {
+	return strings.Contains(stderr, "out of memory") ||
+		strings.Contains(stderr, "cannot allocate memory") ||
+		strings.HasPrefix(stderr, "SIGSEGV: segmentation violation")
 }
 
 // errProcessingTimeout is a response whose processing took longer than the processing timeout.
@@ -364,9 +385,13 @@ func processInChildProcess(ctx context.Context, body []byte, githubMediaType str
 		switch exitErr.ExitCode() {
 		case childExitMemory:
 			return nil, 0, &processingMemoryError{budget: budget, limitedByMemory: limitedByMemory, configured: configured, memoryLimit: memoryLimit, responseCap: opts.MaxResponseBytes}
+		case childExitRuntime:
+			if childOutOfMemory(stderr.buf.String()) {
+				return nil, 0, &processingMemoryError{budget: budget, limitedByMemory: limitedByMemory, configured: configured, memoryLimit: memoryLimit, responseCap: opts.MaxResponseBytes}
+			}
 		case -1:
 			// Killed by a signal, and not by us: in a container that is the out-of-memory killer,
-			// which picks the child first (raiseOOMScore).
+			// which picks the child first where it picks a single process (raiseOOMScore).
 			return nil, 0, &processingMemoryError{budget: budget, limitedByMemory: limitedByMemory, configured: configured, memoryLimit: memoryLimit, responseCap: opts.MaxResponseBytes, killed: true}
 		}
 	}
