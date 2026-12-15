@@ -102,7 +102,7 @@ func TestProcessingMemoryMessages(t *testing.T) {
 		text := (&processingMemoryError{budget: 30 << 20}).Error()
 		assert.Contains(t, text, "needs too much memory")
 		assert.Contains(t, text, "more than 30 MiB")
-		assert.Contains(t, text, "Use a smaller source, or ask the cluster admin")
+		assert.Contains(t, text, "Simplify the expression, use a smaller source, or ask the cluster admin")
 		assert.NotContains(t, text, "GOMEMLIMIT", "no settings of the controller in what a tenant reads")
 	})
 
@@ -204,7 +204,7 @@ func TestCIDRsProcessingMemoryBudget(t *testing.T) {
 		require.Len(t, got.Status.Conditions, 1)
 		assert.Contains(t, got.Status.Conditions[0].Message, "needs too much memory")
 		assert.Contains(t, got.Status.Conditions[0].Message, "more than 30 MiB")
-		assert.Contains(t, got.Status.Conditions[0].Message, "Use a smaller source, or ask the cluster admin", "the creator is told what to do")
+		assert.Contains(t, got.Status.Conditions[0].Message, "Simplify the expression, use a smaller source, or ask the cluster admin", "the creator is told what to do")
 		assert.Contains(t, logs, "processing-memory", "the log names the limit")
 		// The admin is told what to change. Here no memory limit is set, so the factor set the budget.
 		assert.Contains(t, logs, "raise --cidr-source-max-response-bytes together with the memory limit")

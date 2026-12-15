@@ -442,7 +442,11 @@ free under `GOMEMLIMIT` (set by the chart from the container's limit), whichever
 works with a small memory limit too, and without a limit only the 30 times applies. An **entry
 limit of 25,000** distinct CIDRs per source covers what the size cap can't for the status: 1 MB
 of `/32`s is about 100,000 CIDRs, a status the API server refuses (about 1.5 MiB per object), so
-every update of the object would fail. When one is hit, the fetch fails, the object keeps its last-known-good status, and the reason is shown in the
+every update of the object would fail. Above all of these, the response is **processed in a child
+process**, killed after **30 s** or once it uses more than its memory budget: much of the
+processing (one CEL `==` on nested lists, a JSONPath that selects one list many times, a CSV of
+one long line) can't be interrupted from inside, and Go can't stop running code from outside. When
+one is hit, the fetch fails, the object keeps its last-known-good status, and the reason is shown in the
 object's condition. The limits on the timeout, size, CEL cost and entries are configurable with the
 `--cidr-source-*` flags (Helm: `cidrSource`); see
 [CIDRs — Configuring the guardrails](cidrs.md#configuring-the-guardrails).

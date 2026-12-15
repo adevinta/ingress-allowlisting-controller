@@ -60,6 +60,16 @@ const (
 	// one at a time (processingLock), so the processing-memory guard's budget stays right.
 	defaultConcurrentFetches = 4
 
+	// defaultProcessingTimeout bounds processing one response in the processing child: decoding,
+	// the GitHub unwrap, CEL or JSONPath. Real feeds take well under a second (a CEL map over
+	// 100,000 entries takes 84 ms), a few seconds at the chart's 100m CPU. See
+	// cidr_processing_child.go.
+	defaultProcessingTimeout = 30 * time.Second
+
+	// maxProcessingTimeout bounds --cidr-source-processing-timeout: responses are processed one at
+	// a time, so this is how long one source may make all the others wait.
+	maxProcessingTimeout = 10 * time.Minute
+
 	// maxConcurrentFetches bounds --cidr-source-concurrent-fetches: each fetch can hold one response
 	// of up to the size cap in memory while it waits for its turn to be processed.
 	maxConcurrentFetches = 64
@@ -107,6 +117,13 @@ type CIDRSourceOptions struct {
 	// ConcurrentFetches is how many sources of one kind are fetched at the same time; see
 	// defaultConcurrentFetches.
 	ConcurrentFetches int
+	// ProcessingTimeout is how long the processing child may take for one response before it is
+	// killed; see defaultProcessingTimeout.
+	ProcessingTimeout time.Duration
+	// ProcessingMemoryBytes is how much memory the processing child may use for one response
+	// before it stops. 0, the default, uses the memory guard's budget (processingMemoryBudget):
+	// 30x the size cap, or half of the memory still free, whichever is smaller.
+	ProcessingMemoryBytes int64
 	// ApplyDelay is how long a CIDR new to a remote source waits in status.pending before it is
 	// used. CIDRs the source removes are never delayed. 0, the default, uses new CIDRs right away.
 	// See cidr_apply_delay.go.
@@ -139,6 +156,7 @@ func DefaultCIDRSourceOptions() CIDRSourceOptions {
 		RetryInterval:    defaultRetryInterval,
 
 		ConcurrentFetches: defaultConcurrentFetches,
+		ProcessingTimeout: defaultProcessingTimeout,
 	}
 }
 
@@ -168,6 +186,9 @@ func (o CIDRSourceOptions) withDefaults() CIDRSourceOptions {
 	}
 	if o.ConcurrentFetches == 0 {
 		o.ConcurrentFetches = d.ConcurrentFetches
+	}
+	if o.ProcessingTimeout == 0 {
+		o.ProcessingTimeout = d.ProcessingTimeout
 	}
 	return o
 }
@@ -199,6 +220,12 @@ func (o CIDRSourceOptions) Validate() error {
 	}
 	if o.RetryInterval <= 0 {
 		errs = append(errs, fmt.Errorf("retry-interval must be positive, got %s", o.RetryInterval))
+	}
+	if o.ProcessingTimeout < time.Second || o.ProcessingTimeout > maxProcessingTimeout {
+		errs = append(errs, fmt.Errorf("processing-timeout must be between 1s and %s, got %s", maxProcessingTimeout, o.ProcessingTimeout))
+	}
+	if o.ProcessingMemoryBytes != 0 && o.ProcessingMemoryBytes < minProcessingMemoryBudget {
+		errs = append(errs, fmt.Errorf("processing-memory-bytes must be 0 (the memory guard's budget) or at least %d (16 MiB), got %d", minProcessingMemoryBudget, o.ProcessingMemoryBytes))
 	}
 	if o.ConcurrentFetches < 1 || o.ConcurrentFetches > maxConcurrentFetches {
 		errs = append(errs, fmt.Errorf("concurrent-fetches must be between 1 and %d, got %d", maxConcurrentFetches, o.ConcurrentFetches))
@@ -306,6 +333,8 @@ func fetchLimitTripped(fetchCtx context.Context, err error, opts CIDRSourceOptio
 		return "processing-memory", overBudget.budget, true
 	case errors.As(err, &cancelled) && cancelled.Cause == interpreter.CostLimitExceeded:
 		return "cel-cost-limit", opts.CELCostLimit, true
+	case errors.Is(err, errProcessingTimeout):
+		return "processing-timeout", opts.ProcessingTimeout.String(), true
 	case errors.Is(fetchCtx.Err(), context.DeadlineExceeded):
 		return "fetch-timeout", opts.FetchTimeout.String(), true
 	}
@@ -325,6 +354,8 @@ func (o CIDRSourceOptions) LogEffective() {
 		"jsonPathRecursiveDescents": o.JSONPathRecursiveDescents,
 		"retryInterval":             o.RetryInterval.String(),
 		"concurrentFetches":         o.ConcurrentFetches,
+		"processingTimeout":         o.ProcessingTimeout.String(),
+		"processingMemoryBytes":     o.ProcessingMemoryBytes,
 		"applyDelay":                o.ApplyDelay.String(),
 		"allowlist":                 o.Allowlist,
 		"allowPrivateDestinations":  o.AllowPrivateDestinations,
@@ -373,6 +404,7 @@ func logResponseFailure(logCtx context.Context, fields map[string]interface{}, e
 	var decodeErr *yamlDecodeError
 	var pathErr *jsonPathEvalError
 	var transportErr *fetchTransportError
+	var childErr *processingChildError
 	var what string
 	var cause error
 	switch {
@@ -384,6 +416,8 @@ func logResponseFailure(logCtx context.Context, fields map[string]interface{}, e
 		what, cause = "the JSONPath expression failed on the response of the CIDR source", pathErr.cause
 	case errors.As(err, &transportErr):
 		what, cause = "the request to the CIDR source failed", transportErr.cause
+	case errors.As(err, &childErr):
+		what, cause = "the processing child of the CIDR source failed", errors.New(childErr.detail)
 	default:
 		return
 	}
@@ -410,11 +444,12 @@ func cutLogged(s string) string {
 }
 
 // logFetchCompleted records, at debug level, what one successful fetch cost.
-func logFetchCompleted(logCtx context.Context, fields map[string]interface{}, body *cappedBody, elapsed time.Duration, entries int) {
+func logFetchCompleted(logCtx context.Context, fields map[string]interface{}, body *cappedBody, elapsed, processing time.Duration, entries int) {
 	log.DefaultLogger.WithContext(logCtx).
 		WithFields(fields).
 		WithField("bytes", body.bytesRead()).
 		WithField("elapsed", elapsed.String()).
+		WithField("processing", processing.String()).
 		WithField("entries", entries).
 		Debug("fetched external CIDR source")
 }

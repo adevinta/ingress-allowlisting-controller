@@ -125,6 +125,10 @@ cidrSource: {}
   #                               # resources.limits.memory with it, or lower maxResponseBytes
   # retryInterval: 5m             # how soon a failed fetch is first retried; then less often, up to 1h
   # concurrentFetches: 4          # sources of one kind fetched at the same time (processed one at a time)
+  # processingTimeout: 30s        # time to process one response (decoding, CEL, JSONPath), in a child
+  #                               # process that is killed at this limit
+  # processingMemoryBytes: 0      # memory to process one response; 0: 30x maxResponseBytes or half
+  #                               # of the free memory, whichever is smaller
   # applyDelay: 0s                # off by default. E.g. 24h: a CIDR new to a source waits in
   #                               # status.pending for 24h before it is used, against a compromised
   #                               # source. Only additions wait; removals apply right away.
