@@ -14,11 +14,13 @@ import (
 )
 
 // awsRangesURI is the AWS feed: about 10,000 IPv4 prefixes, each a small map. The cases below
-// point expressions at it that the controller must refuse or stop, whatever the feed holds.
+// point expressions at it that the controller must stop, whatever the feed holds, and some that
+// it used to refuse and now runs.
 const awsRangesURI = "https://ip-ranges.amazonaws.com/ip-ranges.json"
 
-// processingCase is a source with an expression the controller must refuse or stop: the fetch
-// fails with want in the UpToDate condition, and other sources go on.
+// processingCase is a source with an expression. When want is set, the controller must stop it:
+// the fetch fails with want in the UpToDate condition, and other sources go on. Without want, the
+// source must become up to date with CIDRs.
 type processingCase struct {
 	name       string
 	processing ipamv1alpha1.Processing
@@ -38,25 +40,20 @@ func processingCases(controller controllerInfo) []processingCase {
 	if d, err := time.ParseDuration(timeout); err == nil {
 		timeout = d.String()
 	}
-	descentSkip := ""
-	if n := controller.flag("cidr-source-jsonpath-recursive-descents", "0"); n != "0" {
-		descentSkip = "the controller allows recursive descent (--cidr-source-jsonpath-recursive-descents=" + n + ")"
-	}
 	return []processingCase{
 		{
 			// SCAN2 N1: one == on two lists of 10,000 lists of the 10,000 prefixes. The cost limit
-			// sees about 20,000, the CEL deadline never looks inside the call, and it would run for
-			// hours: the processing child is killed at its time limit.
+			// sees about 20,000, nothing looks inside the call, and it would run for hours: the
+			// processing child is killed at its time limit.
 			name:       "nested-comparison",
 			processing: ipamv1alpha1.Processing{CEL: "[data.prefixes.map(x, data.prefixes)].map(a, data.prefixes.map(y, a)).all(b, b == b) ? [] : []"},
 			want:       "processing the response took longer than " + timeout,
 			skip:       nestedSkip,
 		},
 		{
-			// #141: matches() is not in the environment.
+			// #141: matches() was removed, and is back: an expensive call is killed by the child.
 			name:       "cel-matches",
 			processing: ipamv1alpha1.Processing{CEL: `data.prefixes.filter(p, p.region.matches("^eu-")).map(p, p.ip_prefix)`},
-			want:       "matches() is not available",
 		},
 		{
 			// The CEL cost limit: 10,000 x 10,000 iterations.
@@ -65,30 +62,28 @@ func processingCases(controller controllerInfo) []processingCase {
 			want:       "cost limit exceeded",
 		},
 		{
-			// #137 and #146: a string doubled again and again stops at 4 KiB, long before memory.
+			// #137 and #146: a string doubled 30 times, about 10 GB. The cost limit charges 1 for
+			// each +, so the child's memory limit stops it.
 			name:       "cel-string-doubling",
-			processing: ipamv1alpha1.Processing{CEL: "[data.syncToken].map(a, a + a).map(a, a + a).map(a, a + a).map(a, a + a).map(a, a + a).map(a, a + a).map(a, a + a).map(a, a + a).map(a, a + a).map(a, a + a)"},
-			want:       "cost limit exceeded",
+			processing: ipamv1alpha1.Processing{CEL: "[data.syncToken]" + strings.Repeat(".map(a, a + a)", 30) + "[0]"},
+			want:       "needs too much memory",
 		},
 		{
-			// #145: recursive descent is refused unless the admin allows it.
+			// #145: recursive descent was refused, and is back.
 			name:       "jsonpath-recursive-descent",
 			processing: ipamv1alpha1.Processing{JSONPath: "{..ip_prefix}"},
-			want:       "recursive descent (..) is not supported",
-			skip:       descentSkip,
 		},
 		{
-			// #136: at most 8 blocks, each run on the whole response.
+			// #136: at most 8 blocks were accepted; now any number is.
 			name:       "jsonpath-blocks",
-			processing: ipamv1alpha1.Processing{JSONPath: strings.Repeat("{.prefixes[*].ip_prefix}", 9)},
-			want:       "at most 8 are accepted",
+			processing: ipamv1alpha1.Processing{JSONPath: strings.Repeat(`{.prefixes[?(@.service=="ROUTE53_HEALTHCHECKS")].ip_prefix}`, 9)},
 		},
 	}
 }
 
-// runProcessingLimitsScenario checks that expressions the controller can't afford are refused or
-// stopped with a clear condition, and that a source after them is still processed: one hostile
-// object must not stop the others.
+// runProcessingLimitsScenario checks that expressions the controller can't afford are stopped
+// with a clear condition, that the ones it used to refuse work, and that a source after them is
+// still processed: one hostile object must not stop the others.
 func runProcessingLimitsScenario(t *testing.T, ctx context.Context, c client.Client, ns string, controller controllerInfo) {
 	if !controller.allowsOrigin(awsRangesURI) {
 		t.Skipf("the controller's --cidr-source-allowlist doesn't allow %s", awsRangesURI)
@@ -121,9 +116,15 @@ func runProcessingLimitsScenario(t *testing.T, ctx context.Context, c client.Cli
 			if pc.skip != "" {
 				t.Skip(pc.skip)
 			}
+			if pc.want == "" {
+				if obj := waitUpToDate(t, ctx, c, ns, "limits-"+pc.name); len(obj.Status.CIDRs) == 0 {
+					t.Fatalf("status.cidrs is empty")
+				}
+				return
+			}
 			obj := waitFailedWith(t, ctx, c, ns, "limits-"+pc.name, pc.want)
 			if len(obj.Status.CIDRs) != 0 {
-				t.Fatalf("a refused source must not give CIDRs, got %v", obj.Status.CIDRs)
+				t.Fatalf("a stopped source must not give CIDRs, got %v", obj.Status.CIDRs)
 			}
 		})
 	}

@@ -595,8 +595,7 @@ func getHTTPResponseBody(resp *http.Response) (io.Reader, error) {
 		return nil, err
 	}
 	// Only the two keys are decoded: encoding/json skips the other fields without building them.
-	// Decoding all of it into a map took up to 60 times the body, 320 MB for 5 MiB of tiny values,
-	// before the processing-memory guard exists.
+	// Decoding all of it into a map took up to 60 times the body, 320 MB for 5 MiB of tiny values.
 	var response struct {
 		Content  json.RawMessage `json:"content"`
 		Encoding json.RawMessage `json:"encoding"`

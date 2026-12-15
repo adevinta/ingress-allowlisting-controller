@@ -348,9 +348,6 @@ func (o CIDRSourceOptions) warnIfPermissive() {
 	if o.AllowPrivateDestinations {
 		setupLog.Warn("--cidr-source-allow-private-destinations is set: remote CIDR sources may connect to loopback, link-local (cloud metadata), private and other internal addresses.")
 	}
-	if o.JSONPathRecursiveDescents > 0 {
-		setupLog.Warnf("--cidr-source-jsonpath-recursive-descents is %d: a jsonPath expression may use recursive descent (..), which needs about 150 bytes of memory per byte of string in the response (750 MB for a 5 MiB response), times the depth of the response for each further one. Raise the memory limit, or lower --cidr-source-max-response-bytes.", o.JSONPathRecursiveDescents)
-	}
 	if o.AllowInsecureHTTP {
 		setupLog.Warn("--cidr-source-allow-insecure-http is set: remote CIDR sources may be fetched over plain http, where anyone on the path can add their own addresses to the allowlist. Consider --cidr-source-apply-delay for them.")
 	}

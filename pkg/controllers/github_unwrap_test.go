@@ -56,7 +56,7 @@ func TestGitHubUnwrap(t *testing.T) {
 }
 
 // TestGitHubUnwrapDecodesOnlyTwoKeys verifies that looking for "content" doesn't build the rest of
-// the response. It used to decode all of it into a map before the processing-memory guard existed:
+// the response. It used to decode all of it into a map:
 // 5 MiB of tiny values took 228-321 MB, with up to 186 MB held at once.
 func TestGitHubUnwrapDecodesOnlyTwoKeys(t *testing.T) {
 	for _, item := range []string{"0", "{}", `""`} {

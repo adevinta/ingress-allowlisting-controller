@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"runtime"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gopkg.in/yaml.v3"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -50,17 +48,6 @@ func awsLike(size int) (body string, prefixes int) {
 	}
 	b.WriteString(`]}`)
 	return b.String(), prefixes
-}
-
-type bytesReadCounter struct {
-	r io.Reader
-	n int64
-}
-
-func (c *bytesReadCounter) Read(p []byte) (int, error) {
-	n, err := c.r.Read(p)
-	c.n += int64(n)
-	return n, err
 }
 
 func TestProcessingMemoryBudget(t *testing.T) {
@@ -128,38 +115,6 @@ func TestProcessingMemoryMessages(t *testing.T) {
 		warnIfNoMemoryLimit()
 		assert.Empty(t, logs.String(), "with a limit there is nothing to warn about")
 	})
-}
-
-// TestProcessingMemoryGuardStopsTinyNodes verifies that a body that costs far more memory than its
-// size is stopped while it is being read, not after the memory is used.
-func TestProcessingMemoryGuardStopsTinyNodes(t *testing.T) {
-	setMemoryLimit(t, math.MaxInt64)
-	runtime.GC()
-	body := tinyNodes(4 << 20)
-	counted := &bytesReadCounter{r: strings.NewReader(body)}
-	guard := newProcessingMemoryGuard(counted, 1<<20) // a budget of 30 MiB
-
-	var data interface{}
-	err := yaml.NewDecoder(guard).Decode(&data)
-
-	require.Error(t, err, "the decoder fails")
-	require.Error(t, guard.exceeded(), "and the guard says why, whatever the decoder made of the error")
-	assert.ErrorIs(t, guard.exceeded(), errProcessingMemory)
-	assert.Contains(t, guard.exceeded().Error(), "more than 30 MiB")
-	// At 70-110x, 30 MiB is less than half a MiB of the body.
-	assert.Less(t, counted.n, int64(len(body)/2), "it stopped early: %d of %d bytes were read", counted.n, len(body))
-}
-
-func TestProcessingMemoryGuardLetsRealFeedsThrough(t *testing.T) {
-	setMemoryLimit(t, math.MaxInt64)
-	runtime.GC()
-	body, prefixes := awsLike(1 << 20)
-	guard := newProcessingMemoryGuard(strings.NewReader(body), 1<<20) // a budget of 30 MiB; this needs about 15
-
-	var data map[string]interface{}
-	require.NoError(t, yaml.NewDecoder(guard).Decode(&data))
-	assert.NoError(t, guard.exceeded())
-	assert.Len(t, data["prefixes"], prefixes)
 }
 
 // TestCIDRsProcessingMemoryBudget runs it through Reconcile: the fetch fails, the previous list

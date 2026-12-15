@@ -431,22 +431,16 @@ never answers, streams an enormous body, or is combined with a very expensive CE
 would block every allowlist update in the cluster, or exhaust the pod's memory. A source that
 keeps failing is retried less and less often, up to every hour. The controller therefore applies a
 **30 s timeout** to connecting and reading the response, a **5 MiB cap** on the response body, a
-**cost limit** on CEL evaluation (which charges copies and comparisons of strings by their size,
-and a **4 KiB** limit on the strings an expression works with, as one comparison can't be
-interrupted), and, because a JSONPath expression has no cost limit and the
-timeout doesn't interrupt processing, a **depth limit of 32** on the response and checks on the
-expression (no recursive descent `..` unless an admin allows it, bounded unions). A **memory guard** covers what
-the size cap can't: a 5 MiB body of tiny values (`[[],[],…]`) grows the heap by about 500 MiB, so
-the decoder stops when processing needs more than 30 times the cap, or half of the memory still
-free under `GOMEMLIMIT` (set by the chart from the container's limit), whichever is smaller. It
-works with a small memory limit too, and without a limit only the 30 times applies. An **entry
-limit of 25,000** distinct CIDRs per source covers what the size cap can't for the status: 1 MB
+**cost limit** on CEL evaluation, and an **entry limit of 25,000** distinct CIDRs per source: 1 MB
 of `/32`s is about 100,000 CIDRs, a status the API server refuses (about 1.5 MiB per object), so
 every update of the object would fail. Above all of these, the response is **processed in a child
-process**, killed after **30 s** or once it uses more than its memory budget: much of the
-processing (one CEL `==` on nested lists, a JSONPath that selects one list many times, a CSV of
-one long line) can't be interrupted from inside, and Go can't stop running code from outside. When
-one is hit, the fetch fails, the object keeps its last-known-good status, and the reason is shown in the
+process**, killed after **30 s** or once it uses more than its memory budget (30 times the size
+cap, or half of the memory still free under `GOMEMLIMIT`, whichever is smaller). Much of the
+processing (one CEL `==` on nested lists, a JSONPath that selects one list many times, a YAML
+alias of a large value, a CSV of one long line) can't be interrupted from inside, and Go can't
+stop running code from outside, so the child is what bounds it, whatever the expression or the
+response does. Expressions are not restricted otherwise: `matches()` and recursive descent (`..`)
+are allowed. When one is hit, the fetch fails, the object keeps its last-known-good status, and the reason is shown in the
 object's condition. The limits on the timeout, size, CEL cost and entries are configurable with the
 `--cidr-source-*` flags (Helm: `cidrSource`); see
 [CIDRs — Configuring the guardrails](cidrs.md#configuring-the-guardrails).

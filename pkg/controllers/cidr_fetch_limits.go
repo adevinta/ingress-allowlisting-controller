@@ -28,8 +28,8 @@ import (
 // Google's and GitHub's are ~0.1-0.2 MB).
 const (
 	// defaultFetchTimeout bounds the fetch: connect, headers and reading the body. It cancels the
-	// request, so it does not interrupt the processing of a body that is already read: that is
-	// bounded by the CEL cost limit, maxDocumentDepth and checkJSONPathCost.
+	// request, so it does not interrupt the processing of a body that is already read: that has
+	// its own limit, defaultProcessingTimeout.
 	defaultFetchTimeout = 30 * time.Second
 
 	// defaultMaxResponseBytes caps how much of a response body is read. A larger body is an error
@@ -57,7 +57,7 @@ const (
 	// defaultConcurrentFetches is how many sources of one kind (CIDRs, ClusterCIDRs) are fetched at
 	// the same time. With one, a few sources answering just under the fetch timeout delay every
 	// other object's update. Only the waiting is parallel: decoding a response, JSONPath and CEL run
-	// one at a time (processingLock), so the processing-memory guard's budget stays right.
+	// one at a time (processingLock), so the processing memory budget stays right.
 	defaultConcurrentFetches = 4
 
 	// defaultProcessingTimeout bounds processing one response in the processing child: decoding,
@@ -107,10 +107,6 @@ type CIDRSourceOptions struct {
 	CELCostLimit uint64
 	// MaxEntries caps the distinct CIDRs of one fetch; more fail it.
 	MaxEntries int
-	// JSONPathRecursiveDescents is how many recursive descents (..) a jsonPath expression may use,
-	// at most maxJSONPathRecursiveDescents. 0, the default, refuses them: client-go's .. walks
-	// every byte of every string, about 150 bytes of memory per byte of string in the response.
-	JSONPathRecursiveDescents int
 	// RetryInterval is how soon a failed fetch is first retried. A source that keeps failing is
 	// retried after as long as it has been failing, up to maxRetryInterval (see retryAfter).
 	RetryInterval time.Duration
@@ -121,7 +117,7 @@ type CIDRSourceOptions struct {
 	// killed; see defaultProcessingTimeout.
 	ProcessingTimeout time.Duration
 	// ProcessingMemoryBytes is how much memory the processing child may use for one response
-	// before it stops. 0, the default, uses the memory guard's budget (processingMemoryBudget):
+	// before it stops. 0, the default, uses the processing memory budget (processingMemoryBudget):
 	// 30x the size cap, or half of the memory still free, whichever is smaller.
 	ProcessingMemoryBytes int64
 	// ApplyDelay is how long a CIDR new to a remote source waits in status.pending before it is
@@ -215,9 +211,6 @@ func (o CIDRSourceOptions) Validate() error {
 	if o.MaxEntries <= 0 {
 		errs = append(errs, fmt.Errorf("max-entries must be positive, got %d", o.MaxEntries))
 	}
-	if o.JSONPathRecursiveDescents < 0 || o.JSONPathRecursiveDescents > maxJSONPathRecursiveDescents {
-		errs = append(errs, fmt.Errorf("jsonpath-recursive-descents must be between 0 and %d, got %d", maxJSONPathRecursiveDescents, o.JSONPathRecursiveDescents))
-	}
 	if o.RetryInterval <= 0 {
 		errs = append(errs, fmt.Errorf("retry-interval must be positive, got %s", o.RetryInterval))
 	}
@@ -225,7 +218,7 @@ func (o CIDRSourceOptions) Validate() error {
 		errs = append(errs, fmt.Errorf("processing-timeout must be between 1s and %s, got %s", maxProcessingTimeout, o.ProcessingTimeout))
 	}
 	if o.ProcessingMemoryBytes != 0 && o.ProcessingMemoryBytes < minProcessingMemoryBudget {
-		errs = append(errs, fmt.Errorf("processing-memory-bytes must be 0 (the memory guard's budget) or at least %d (16 MiB), got %d", minProcessingMemoryBudget, o.ProcessingMemoryBytes))
+		errs = append(errs, fmt.Errorf("processing-memory-bytes must be 0 (the default processing memory budget) or at least %d (16 MiB), got %d", minProcessingMemoryBudget, o.ProcessingMemoryBytes))
 	}
 	if o.ConcurrentFetches < 1 || o.ConcurrentFetches > maxConcurrentFetches {
 		errs = append(errs, fmt.Errorf("concurrent-fetches must be between 1 and %d, got %d", maxConcurrentFetches, o.ConcurrentFetches))
@@ -345,22 +338,21 @@ func fetchLimitTripped(fetchCtx context.Context, err error, opts CIDRSourceOptio
 // at startup, so an operator can always see what a running controller is enforcing.
 func (o CIDRSourceOptions) LogEffective() {
 	setupLog.WithFields(map[string]interface{}{
-		"minMaskIPv4":               o.MinMaskIPv4,
-		"minMaskIPv6":               o.MinMaskIPv6,
-		"fetchTimeout":              o.FetchTimeout.String(),
-		"maxResponseBytes":          o.MaxResponseBytes,
-		"celCostLimit":              o.CELCostLimit,
-		"maxEntries":                o.MaxEntries,
-		"jsonPathRecursiveDescents": o.JSONPathRecursiveDescents,
-		"retryInterval":             o.RetryInterval.String(),
-		"concurrentFetches":         o.ConcurrentFetches,
-		"processingTimeout":         o.ProcessingTimeout.String(),
-		"processingMemoryBytes":     o.ProcessingMemoryBytes,
-		"applyDelay":                o.ApplyDelay.String(),
-		"allowlist":                 o.Allowlist,
-		"allowPrivateDestinations":  o.AllowPrivateDestinations,
-		"allowInsecureHTTP":         o.AllowInsecureHTTP,
-		"clusterHeadersNamespace":   o.ClusterHeadersNamespace,
+		"minMaskIPv4":              o.MinMaskIPv4,
+		"minMaskIPv6":              o.MinMaskIPv6,
+		"fetchTimeout":             o.FetchTimeout.String(),
+		"maxResponseBytes":         o.MaxResponseBytes,
+		"celCostLimit":             o.CELCostLimit,
+		"maxEntries":               o.MaxEntries,
+		"retryInterval":            o.RetryInterval.String(),
+		"concurrentFetches":        o.ConcurrentFetches,
+		"processingTimeout":        o.ProcessingTimeout.String(),
+		"processingMemoryBytes":    o.ProcessingMemoryBytes,
+		"applyDelay":               o.ApplyDelay.String(),
+		"allowlist":                o.Allowlist,
+		"allowPrivateDestinations": o.AllowPrivateDestinations,
+		"allowInsecureHTTP":        o.AllowInsecureHTTP,
+		"clusterHeadersNamespace":  o.ClusterHeadersNamespace,
 	}).Info("remote CIDR source guardrails")
 	o.warnIfPermissive()
 	warnIfNoMemoryLimit()
