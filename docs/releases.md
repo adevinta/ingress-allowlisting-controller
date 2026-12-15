@@ -68,14 +68,21 @@ keeps its last allowlist and gets a Warning Event `AllowlistTooLarge`. A name gi
 once. Find objects that hit it with
 `kubectl get events -A --field-selector reason=AllowlistTooLarge`.
 
+**`uri`, `cel` and `jsonPath` have a maximum length** from the release after v0.5.10: 2,048, 4,096
+and 1,024 bytes. The limits are in the CRDs, so they apply only once the CRDs are applied again:
+`helm upgrade` doesn't update CRDs from the chart's `crds/` directory, so run
+`kubectl apply -f config/crd/bases` (or let Argo CD sync them). An existing object with a longer
+value keeps working, but can't be updated until it's shortened. Find one with
+`kubectl get cidrs,clustercidrs -A -o json | jq -r '.items[] | select((.spec.location.uri // "" | length) > 2048 or (.spec.location.cel // "" | length) > 4096 or (.spec.location.jsonPath // "" | length) > 1024) | "\(.metadata.namespace)/\(.metadata.name)"'`.
+
 **Remote sources are refetched at most every 5 minutes, and a failing one less and less often**
-from the release after v0.5.11. A `spec.requeueAfter` below `5m` is raised to `5m` (before, `1m`),
+from the release after v0.5.10. A `spec.requeueAfter` below `5m` is raised to `5m` (before, `1m`),
 and the `UpToDate` condition says so. A failed fetch is retried after 5 minutes, then after as long
 as the source has been failing, up to an hour; a shorter `requeueAfter` no longer makes a retry
 sooner. Editing the object still reconciles it at once. Sources are also fetched 4 at a time per
 kind (`--cidr-source-concurrent-fetches`), with responses processed one at a time.
 
-**An HTTPRoute path ending in `*` is denied on Istio** from the release after v0.5.10. Istio reads
+**An HTTPRoute path ending in `*` is denied on Istio** from the release after v0.5.9. Istio reads
 a trailing `*` as a wildcard, so `Exact /a*` allowed every path starting with `/a`. Such a path now
 gets no access, as a `RegularExpression` path already did, and the route gets a Warning Event
 `PathNotSupported`. That Event replaces `RegexPathNotSupported`, for both cases: update alerts that
