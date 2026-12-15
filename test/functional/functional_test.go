@@ -106,6 +106,10 @@ func TestFunctional(t *testing.T) {
 		runConditionScenario(t, ctx, c, ns, p.Controller)
 	})
 
+	t.Run("processing-limits", func(t *testing.T) {
+		runProcessingLimitsScenario(t, ctx, c, ns, p.Controller)
+	})
+
 	for _, tg := range p.Targets {
 		if tg.Skip != "" {
 			continue
