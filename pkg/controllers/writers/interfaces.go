@@ -50,6 +50,10 @@ type L4PolicyWriter interface {
 type L7PolicyWriter interface {
 	Apply(ctx context.Context, scheme *runtime.Scheme, route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway, ips, hosts, paths []string) error
 	ListManaged(ctx context.Context, managedBy string) ([]client.Object, error)
+	// ListForRoute returns the policies of one route, selected by their owner labels. A list from the
+	// cache is a copy of every object in it: the stale cleanup of each reconcile used ListManaged,
+	// copying every policy of the cluster to keep a few.
+	ListForRoute(ctx context.Context, managedBy, routeNamespace, routeName string) ([]client.Object, error)
 	IsOrphaned(obj client.Object, allRoutes []gatewayApiv1.HTTPRoute) bool
 	Delete(ctx context.Context, obj client.Object) error
 	// DeleteForRoute deletes all policies owned by the given route, identified by owner labels.
@@ -68,7 +72,10 @@ type MergeableL7PolicyWriter interface {
 	// confirmed-empty sibling list means the merge group no longer exists there. A policy with that
 	// name serving another Gateway of the namespace is left alone.
 	DeleteMerged(ctx context.Context, gateway *gatewayApiv1.Gateway, mergeKey string) error
-	// ServesGateway reports whether obj, a merged policy from ListManaged, is the one of gateway.
+	// ListMerged returns the merged policies that can serve gateway: those in its namespace. It runs
+	// on each reconcile of a route without a merge key, so it must not list every managed policy.
+	ListMerged(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error)
+	// ServesGateway reports whether obj, a merged policy from ListMerged, is the one of gateway.
 	ServesGateway(obj client.Object, gateway *gatewayApiv1.Gateway) bool
 }
 

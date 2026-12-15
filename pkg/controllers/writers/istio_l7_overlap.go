@@ -34,11 +34,29 @@ type AllowRule struct {
 // restricts. It cannot be fixed in the policies alone: routing also uses methods, headers and query
 // parameters, which a policy cannot express (see docs/gateway-api.md#overlapping-paths-on-one-host).
 type OverlapReporter interface {
-	// AllowRules returns the rules of obj, a policy from ListManaged, when it serves gateway. Mine
+	// ListForGateway returns the managed policies that can serve gateway: those in its namespace, as
+	// a policy's targetRefs can only name a Gateway of its own namespace. Listing every managed
+	// policy copied all of them from the cache on each reconcile.
+	ListForGateway(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error)
+	// AllowRules returns the rules of obj, a policy from ListForGateway, when it serves gateway. Mine
 	// is set when obj is route's own policy, or the merged policy of mergeKey ("" for none).
 	AllowRules(obj client.Object, gateway *gatewayApiv1.Gateway, route *gatewayApiv1.HTTPRoute, mergeKey string) []AllowRule
 	// RulesFor returns the rules Apply writes for these arguments, without writing anything.
 	RulesFor(policy string, ips, hosts, paths []string) []AllowRule
+}
+
+// ListForGateway implements OverlapReporter.
+func (w *IstioL7Writer) ListForGateway(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error) {
+	list := &istiosecurityv1.AuthorizationPolicyList{}
+	opts := append(managedByUs(w.annotationPrefix, managedBy), client.InNamespace(gateway.Namespace))
+	if err := w.client.List(ctx, list, opts...); err != nil {
+		return nil, err
+	}
+	var result []client.Object
+	for _, item := range keepKinds(list.Items, w.annotationPrefix, OwnerKindHTTPRoute, OwnerKindMerged) {
+		result = append(result, item)
+	}
+	return result, nil
 }
 
 // AllowRules implements OverlapReporter.

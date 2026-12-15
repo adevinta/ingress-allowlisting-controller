@@ -273,6 +273,22 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 	return err
 }
 
+// ListMerged implements MergeableL7PolicyWriter.
+func (w *IstioL7Writer) ListMerged(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error) {
+	list := &istiosecurityv1.AuthorizationPolicyList{}
+	opts := append(managedByUs(w.annotationPrefix, managedBy),
+		client.MatchingLabels{OwnerNamespaceLabel(w.annotationPrefix): MergedOwnerNamespace},
+		client.InNamespace(gateway.Namespace))
+	if err := w.client.List(ctx, list, opts...); err != nil {
+		return nil, err
+	}
+	var result []client.Object
+	for _, item := range keepKinds(list.Items, w.annotationPrefix, OwnerKindMerged) {
+		result = append(result, item)
+	}
+	return result, nil
+}
+
 // DeleteMerged removes the merged AuthorizationPolicy of the gateway for the given merge key.
 // An AP with that name that is not the merged policy of this group, or serves another Gateway, is
 // left untouched.

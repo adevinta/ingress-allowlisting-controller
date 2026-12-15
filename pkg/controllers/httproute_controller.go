@@ -199,7 +199,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 				return ctrl.Result{}, err
 			}
 			if or, ok := writer.(writers.OverlapReporter); ok && err == nil {
-				overlaps = append(overlaps, overlapCheck{reporter: or, writer: writer, gateway: gateway})
+				overlaps = append(overlaps, overlapCheck{reporter: or, gateway: gateway})
 			}
 			continue
 		}
@@ -239,7 +239,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		}
 
 		// The rules written below, for the overlap check: the cache may not have them yet.
-		check := overlapCheck{writer: writer, gateway: gateway, replaceMine: true}
+		check := overlapCheck{gateway: gateway, replaceMine: true}
 		check.reporter, _ = writer.(writers.OverlapReporter)
 		addRules := func(paths []string) {
 			if check.reporter != nil && len(allowedIps) > 0 && len(hostnames) > 0 {
@@ -347,16 +347,11 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			})
 		}
 		for _, writer := range r.L7Writers {
-			managed, err := writer.ListManaged(ctx, r.managedByValue())
+			owned, err := writer.ListForRoute(ctx, r.managedByValue(), httproute.Namespace, httproute.Name)
 			if err != nil {
 				return ctrl.Result{}, err
 			}
-			for _, obj := range managed {
-				ownerNS := obj.GetLabels()[writers.OwnerNamespaceLabel(r.CidrResolver.AnnotationPrefix)]
-				ownerName := obj.GetLabels()[writers.OwnerNameLabel(r.CidrResolver.AnnotationPrefix)]
-				if ownerNS != writers.LabelSafe(httproute.Namespace) || ownerName != writers.LabelSafe(httproute.Name) {
-					continue
-				}
+			for _, obj := range owned {
 				if writer.IsOrphaned(obj, []gatewayApiv1.HTTPRoute{*produced}) {
 					if err := writer.Delete(ctx, obj); err != nil {
 						return ctrl.Result{}, err
@@ -558,15 +553,11 @@ func (r *HTTPRouteAllowlistingReconciler) cleanupOrphanedMergedAPs(ctx context.C
 			continue
 		}
 
-		managed, err := mw.ListManaged(ctx, r.managedByValue())
+		merged, err := mw.ListMerged(ctx, r.managedByValue(), gateway)
 		if err != nil {
 			return err
 		}
-		for _, obj := range managed {
-			ownerNS := obj.GetLabels()[writers.OwnerNamespaceLabel(r.CidrResolver.AnnotationPrefix)]
-			if ownerNS != writers.MergedOwnerNamespace {
-				continue
-			}
+		for _, obj := range merged {
 			keyLabel := obj.GetLabels()[writers.OwnerNameLabel(r.CidrResolver.AnnotationPrefix)]
 			// Only the merged policies of this Gateway: another Gateway of the namespace can have a
 			// merge group with members there and none here. Skipped before the sibling checks, which

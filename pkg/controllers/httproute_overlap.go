@@ -31,7 +31,6 @@ var (
 // reconcile.
 type overlapCheck struct {
 	reporter writers.OverlapReporter
-	writer   writers.L7PolicyWriter
 	gateway  *gatewayApiv1.Gateway
 	// fresh are the rules this reconcile wrote for the route. With replaceMine, they replace the
 	// route's own policies in the cache, which may not have the new ones yet, or still have the
@@ -54,7 +53,7 @@ func (r *HTTPRouteAllowlistingReconciler) warnOverlaps(ctx context.Context, rout
 	budget := writers.NewOverlapBudget(ctx, overlapLookups, overlapParsedCIDRs)
 checks:
 	for _, check := range checks {
-		managed, err := check.writer.ListManaged(ctx, r.managedByValue())
+		managed, err := check.reporter.ListForGateway(ctx, r.managedByValue(), check.gateway)
 		if err != nil {
 			log.DefaultLogger.WithContext(ctx).Debugf("overlap check of HTTPRoute %s/%s skipped: %v", route.Namespace, route.Name, err)
 			continue

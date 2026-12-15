@@ -126,6 +126,20 @@ func (w *IstioL7Writer) isOurs(policy client.Object, route *gatewayApiv1.HTTPRou
 	return isOurs(policy, w.annotationPrefix, w.managedBy, OwnerKindHTTPRoute, route.Namespace, route.Name)
 }
 
+// ListForRoute implements L7PolicyWriter: the policies of one route, not those of a merge group it
+// is in (owned by the group), nor those of a Gateway with the same namespace and name.
+func (w *IstioL7Writer) ListForRoute(ctx context.Context, managedBy, routeNamespace, routeName string) ([]client.Object, error) {
+	list := &istiosecurityv1.AuthorizationPolicyList{}
+	if err := w.client.List(ctx, list, ownedBy(w.annotationPrefix, managedBy, routeNamespace, routeName)...); err != nil {
+		return nil, err
+	}
+	var result []client.Object
+	for _, item := range keepKinds(list.Items, w.annotationPrefix, OwnerKindHTTPRoute) {
+		result = append(result, item)
+	}
+	return result, nil
+}
+
 // ListManaged returns all AuthorizationPolicies managed by this controller (identified by managedBy label).
 func (w *IstioL7Writer) ListManaged(ctx context.Context, managedBy string) ([]client.Object, error) {
 	list := &istiosecurityv1.AuthorizationPolicyList{}
@@ -206,12 +220,10 @@ func (w *IstioL7Writer) Delete(ctx context.Context, obj client.Object) error {
 
 // DeleteForRoute deletes all APs owned by the given route, identified by owner labels.
 func (w *IstioL7Writer) DeleteForRoute(ctx context.Context, managedBy, routeNamespace, routeName string) error {
-	list := &istiosecurityv1.AuthorizationPolicyList{}
-	if err := w.client.List(ctx, list, ownedBy(w.annotationPrefix, managedBy, routeNamespace, routeName)...); err != nil {
+	items, err := w.ListForRoute(ctx, managedBy, routeNamespace, routeName)
+	if err != nil {
 		return err
 	}
-	// The route's policies only: a Gateway with the same namespace and name has its own.
-	items := keepKinds(list.Items, w.annotationPrefix, OwnerKindHTTPRoute)
 	for i := range items {
 		if err := deleteLogged(ctx, w.client, items[i], "AuthorizationPolicy", "HTTPRoute "+routeNamespace+"/"+routeName+" no longer uses this writer"); err != nil {
 			return err
