@@ -3,9 +3,11 @@ package controllers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	netv1 "k8s.io/api/networking/v1"
+	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	log "github.com/adevinta/go-log-toolkit"
@@ -67,6 +69,17 @@ func (r *IngressReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	}
 
 	if originalWhitelist == updatedIngress.Annotations[whitelistAnnotation] {
+		return ctrl.Result{}, nil
+	}
+
+	if err := apivalidation.ValidateAnnotationsSize(updatedIngress.Annotations); err != nil {
+		// The API server would refuse the update, and every retry the same way: the Ingress keeps
+		// its last allowlist, and its owner is told why. Editing the annotation or the CIDRs
+		// objects reconciles it again.
+		msg := fmt.Sprintf("allowlist not updated, it keeps its last CIDRs: the %s annotation would be %d bytes, more than all annotations of an object may have together (%v). Name fewer or smaller CIDRs objects",
+			whitelistAnnotation, len(updatedIngress.Annotations[whitelistAnnotation]), err)
+		log.Warnf("Ingress %s: %s", ingressMetadata.GetName(), msg)
+		r.CidrResolver.WarningEvent(&netV1Ingress, resolvers.AllowlistTooLargeReason, "UpdateIngress", msg)
 		return ctrl.Result{}, nil
 	}
 

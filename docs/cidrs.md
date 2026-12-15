@@ -231,6 +231,7 @@ status and the reason is reported in its `UpToDate` condition.
 | Fetch timeout | 30 s | Connecting, response headers and reading the body. Processing the response has its own limit, the next one |
 | Processing time | 30 s | Processing one response: the GitHub unwrap, decoding, CEL or JSONPath. It runs in a child process, which is killed at this limit, whatever it is doing. See [Processing in a child process](#processing-in-a-child-process) |
 | Response size | 5 MiB | Bytes read from the response body |
+| Response headers | 64 KiB | Bytes of the response headers. Over it, the fetch fails as a transport error. A constant, not a flag |
 | CEL cost | 1,000,000 | Estimated cost (roughly: operations) of one CEL evaluation, as cel-go counts it. It stops most expensive expressions in milliseconds; the processing limits stop the rest |
 | Entries | 25,000 | Distinct CIDRs one source may give, after dropping what isn't a CIDR or IP |
 | Processing memory | 30x the cap, or half the free memory | How much memory processing one response may use, in its child process. See below and [Processing in a child process](#processing-in-a-child-process) |
@@ -263,8 +264,10 @@ Key properties:
   the whole AWS `ip-ranges.json` without a filter, has about 18,000 CIDRs (IPv4 and IPv6); with
   the [apply delay](#delaying-new-cidrs-from-a-source) `status.pending` can hold as many again,
   and 25,000 keeps both under about 1.25 MB. Select what you need with `cel` rather than raising
-  the limit. An Ingress fails much earlier: all its annotations together may be at most 256 KiB,
-  roughly 13,000 to 15,000 IPv4 CIDRs in `whitelist-source-range`, fewer for IPv6.
+  the limit. An Ingress reaches its limit much earlier: all its annotations together may be at
+  most 256 KiB, roughly 13,000 to 15,000 IPv4 CIDRs in `whitelist-source-range`, fewer for IPv6.
+  Over it, the Ingress keeps its last allowlist and gets a Warning Event `AllowlistTooLarge`; it
+  isn't retried, as the API server would refuse it every time.
 - **The cost limit measures CPU, not memory.** It stops most expensive expressions within
   milliseconds. What it misses, the processing child's time and memory limits stop.
 - **Memory: a real feed needs about 15x its size, a hostile body 100x.** The AWS feed (2.6 MiB)
@@ -535,7 +538,8 @@ Notes:
   URL either way.
 - **The source URI in logs and status.** Log lines and the `UpToDate` condition show a source as
   scheme, host and path only (`https://feeds.example.com/feed.json`), without user info, query or
-  fragment: credentials in the URL (`?token=...`, `user:password@`) stay in the object's spec.
+  fragment: credentials in the URL (`?token=...`, `user:password@`) stay in the object's spec. A
+  redirect target comes from the response, so the log cuts it to 2 KiB.
 - **Custom headers on redirects.** Go drops only `Authorization` and `Cookie` when a redirect
   leaves the host. The controller also drops every header from `headersFrom` when a redirect
   leaves the origin of `uri` (scheme, host and port), so they never reach another host.

@@ -18,6 +18,8 @@ import (
 
 // namespaceLabelsTTL is how long the labels of a namespace are reused for allowedRoutes
 // namespace selectors. Removing a label takes effect at the next reconcile of the route after it.
+// A route a selector refuses is reconciled again when the labels it was refused with expire (see
+// labelRecheck), so adding the label takes effect within this time, without a watch on namespaces.
 const namespaceLabelsTTL = 10 * time.Minute
 
 // namespaceLabelCache keeps namespace labels for allowedRoutes selectors. It reads through an
@@ -39,21 +41,65 @@ func newNamespaceLabelCache(reader client.Reader) *namespaceLabelCache {
 	return &namespaceLabelCache{reader: reader, ttl: namespaceLabelsTTL, now: time.Now, entries: map[string]namespaceLabelEntry{}}
 }
 
-func (c *namespaceLabelCache) get(ctx context.Context, namespace string) (labels.Set, error) {
+// get returns the labels of namespace, and when they expire.
+func (c *namespaceLabelCache) get(ctx context.Context, namespace string) (labels.Set, time.Time, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if e, ok := c.entries[namespace]; ok && c.now().Before(e.expires) {
-		return e.labels, nil
+		return e.labels, e.expires, nil
 	}
 	// Metadata only: labels are all we need.
 	ns := &metav1.PartialObjectMetadata{}
 	ns.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Namespace"))
 	if err := c.reader.Get(ctx, client.ObjectKey{Name: namespace}, ns); err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	set := labels.Set(ns.GetLabels())
-	c.entries[namespace] = namespaceLabelEntry{labels: set, expires: c.now().Add(c.ttl)}
-	return set, nil
+	expires := c.now().Add(c.ttl)
+	c.entries[namespace] = namespaceLabelEntry{labels: set, expires: expires}
+	return set, expires, nil
+}
+
+// labelRecheck is when a reconcile of a route should run again because a namespace selector
+// refused a route with cached labels: nothing watches namespaces, so without it a route whose
+// namespace gets the label later would have no allowlist until it changes, or the resync hours
+// later. On Traefik the Gateway routes it at once, open to every client meanwhile. It is kept in
+// the context of one reconcile, so concurrent reconciles don't share it.
+type labelRecheck struct {
+	mu sync.Mutex
+	at time.Time
+}
+
+type labelRecheckKey struct{}
+
+// withLabelRecheck returns a context in which refusals by a namespace selector are noted.
+func withLabelRecheck(ctx context.Context) (context.Context, *labelRecheck) {
+	recheck := &labelRecheck{}
+	return context.WithValue(ctx, labelRecheckKey{}, recheck), recheck
+}
+
+// noteLabelRecheck asks for the reconcile in ctx to run again at, or earlier.
+func noteLabelRecheck(ctx context.Context, at time.Time) {
+	recheck, ok := ctx.Value(labelRecheckKey{}).(*labelRecheck)
+	if !ok {
+		return
+	}
+	recheck.mu.Lock()
+	defer recheck.mu.Unlock()
+	if recheck.at.IsZero() || at.Before(recheck.at) {
+		recheck.at = at
+	}
+}
+
+// after is how long until the recheck, 0 for none. It is at least a second, so an entry that
+// expires right now doesn't requeue at once.
+func (r *labelRecheck) after(now time.Time) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.at.IsZero() {
+		return 0
+	}
+	return max(r.at.Sub(now), time.Second)
 }
 
 // namespaceLabels returns the reconciler's namespace label cache, created on first use.
@@ -214,11 +260,15 @@ func (r *HTTPRouteAllowlistingReconciler) listenerAllowsNamespace(ctx context.Co
 		if err != nil {
 			return false, nil // an invalid selector accepts nothing
 		}
-		nsLabels, err := r.namespaceLabels().get(ctx, routeNS)
+		nsLabels, expires, err := r.namespaceLabels().get(ctx, routeNS)
 		if err != nil {
 			return false, err
 		}
-		return sel.Matches(nsLabels), nil
+		if !sel.Matches(nsLabels) {
+			noteLabelRecheck(ctx, expires)
+			return false, nil
+		}
+		return true, nil
 	default: // None, or a value this version doesn't know
 		return false, nil
 	}

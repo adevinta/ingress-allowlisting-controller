@@ -3,6 +3,8 @@ package controllers
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -495,5 +497,51 @@ func TestClusterCidrToIngressMapper(t *testing.T) {
 		cidrResolver := resolvers.CidrResolver{Client: k8sClient, AnnotationPrefix: resolvers.DefaultPrefix}
 		requests := newIngressesFromCIDRFuncMap(k8sClient, cidrResolver.ClusterAnnotation())(context.Background(), &cidr)
 		assert.Len(t, requests, 0)
+	})
+}
+
+// TestReconcileIngressAnnotationTooLarge verifies an allowlist whose annotation would be larger
+// than all annotations of an object may be together (256 KiB): the API server would refuse the
+// update again at every retry. The Ingress keeps its last allowlist, gets a Warning Event, and
+// isn't retried.
+func TestReconcileIngressAnnotationTooLarge(t *testing.T) {
+	const whitelist = "nginx.ingress.kubernetes.io/whitelist-source-range"
+	ctx := context.Background()
+	many := make([]string, 0, 25000)
+	for i := range 25000 {
+		many = append(many, fmt.Sprintf("10.%d.%d.%d/32", i>>16, (i>>8)&255, i&255))
+	}
+	cidrs := &ipamv1alpha1.CIDRs{
+		ObjectMeta: metav1.ObjectMeta{Name: "big", Namespace: "mynamespace"},
+		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: many},
+	}
+	ingress := &netv1.Ingress{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "mynamespace", Annotations: map[string]string{
+		"ipam.adevinta.com/allowlist-group": "big",
+		whitelist:                           "192.0.2.0/24",
+	}}}
+	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(cidrs, ingress).Build()
+	reconciler := newIngressReconciler(t, k8sClient)
+
+	result, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ingress)})
+	require.NoError(t, err, "a retry can't fix it")
+	assert.Zero(t, result.RequeueAfter)
+
+	got := &netv1.Ingress{}
+	require.NoError(t, k8sClient.Get(ctx, client.ObjectKeyFromObject(ingress), got))
+	assert.Equal(t, "192.0.2.0/24", got.Annotations[whitelist], "the last allowlist stays")
+	events := recordedEvents(t, reconciler.CidrResolver)
+	require.Len(t, events, 1)
+	assert.Contains(t, events[0], "Warning AllowlistTooLarge allowlist not updated, it keeps its last CIDRs")
+	assert.Contains(t, events[0], "larger than limit 262144")
+
+	t.Run("a smaller allowlist is written", func(t *testing.T) {
+		current := &ipamv1alpha1.CIDRs{}
+		require.NoError(t, k8sClient.Get(ctx, client.ObjectKeyFromObject(cidrs), current))
+		current.Status.CIDRs = many[:100]
+		require.NoError(t, k8sClient.Update(ctx, current))
+		_, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ingress)})
+		require.NoError(t, err)
+		require.NoError(t, k8sClient.Get(ctx, client.ObjectKeyFromObject(ingress), got))
+		assert.Len(t, strings.Split(got.Annotations[whitelist], ","), 100)
 	})
 }
