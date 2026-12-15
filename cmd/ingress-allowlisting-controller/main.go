@@ -53,6 +53,11 @@ var (
 )
 
 func main() {
+	// The controller starts itself as a short-lived child to process each remote CIDR source's
+	// response, so that it can be killed at its time limit (see cidr_processing_child.go).
+	if len(os.Args) > 1 && os.Args[1] == controllers.ProcessingChildArg {
+		os.Exit(controllers.RunProcessingChild(os.Stdin, os.Stdout))
+	}
 	ctx := mainContext
 	var metricsAddr string
 	var logLevel string
@@ -87,7 +92,9 @@ func main() {
 		flag.StringVar(&cidrSource.ClusterHeadersNamespace, "cluster-cidrs-headers-namespace", "", "The only namespace the headersFrom of a ClusterCIDRs may read Secrets and ConfigMaps from. Defaults to the controller's own namespace when it runs in a cluster. A CIDRs object always reads from its own namespace.")
 		flag.IntVar(&cidrSource.MinMaskIPv4, "cidr-source-min-mask-ipv4", cidrSource.MinMaskIPv4, "Widest IPv4 prefix (smallest mask length) accepted from a remote CIDR source. A fetch containing a wider prefix is rejected and the last-known-good allowlist is kept. Range 1-32.")
 		flag.IntVar(&cidrSource.MinMaskIPv6, "cidr-source-min-mask-ipv6", cidrSource.MinMaskIPv6, "Widest IPv6 prefix (smallest mask length) accepted from a remote CIDR source. A fetch containing a wider prefix is rejected and the last-known-good allowlist is kept. Range 1-128.")
-		flag.DurationVar(&cidrSource.FetchTimeout, "cidr-source-fetch-timeout", cidrSource.FetchTimeout, "Maximum time for fetching one remote CIDR source (connect, response headers and reading the body). Processing the response is bounded by the CEL cost limit and the checks on nesting depth and JSONPath, not by this timeout.")
+		flag.DurationVar(&cidrSource.FetchTimeout, "cidr-source-fetch-timeout", cidrSource.FetchTimeout, "Maximum time for fetching one remote CIDR source (connect, response headers and reading the body). Processing the response has its own limit, --cidr-source-processing-timeout.")
+		flag.DurationVar(&cidrSource.ProcessingTimeout, "cidr-source-processing-timeout", cidrSource.ProcessingTimeout, "Maximum time for processing one remote CIDR source's response (decoding it, CEL or JSONPath), 1s to 10m. It runs in a child process, which is killed at this limit: the fetch fails and the last-known-good allowlist is kept. Responses are processed one at a time, so this is also how long one source can make the others wait.")
+		flag.Int64Var(&cidrSource.ProcessingMemoryBytes, "cidr-source-processing-memory-bytes", cidrSource.ProcessingMemoryBytes, "Maximum memory in bytes for processing one remote CIDR source's response, in its child process; more fails the fetch. 0, the default, uses 30x --cidr-source-max-response-bytes or half of the memory still free under GOMEMLIMIT, whichever is smaller. At least 16 MiB when set.")
 		flag.Int64Var(&cidrSource.MaxResponseBytes, "cidr-source-max-response-bytes", cidrSource.MaxResponseBytes, "Maximum size in bytes of a remote CIDR source response body. A larger response fails the fetch; it is never truncated.")
 		flag.Uint64Var(&cidrSource.CELCostLimit, "cidr-source-cel-cost-limit", cidrSource.CELCostLimit, "Maximum estimated cost of one CEL expression evaluated on a remote CIDR source. Exceeding it fails the fetch.")
 		flag.IntVar(&cidrSource.MaxEntries, "cidr-source-max-entries", cidrSource.MaxEntries, "Maximum number of distinct CIDRs one remote CIDR source may give. More fail the fetch, and the last-known-good allowlist is kept: a status the API server refuses (about 1.5 MiB per object) would fail every update.")

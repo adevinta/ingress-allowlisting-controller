@@ -288,8 +288,9 @@ func (r *CIDRReconciler) clock() time.Time {
 // raises 1m to 5m too, and covers objects created before that check, or with it not enforced.
 const minRequeueAfter = 5 * time.Minute
 
-// processingLock lets one response be decoded and processed at a time, across the CIDRs and
-// ClusterCIDRs controllers (see defaultConcurrentFetches).
+// processingLock lets one response be processed at a time, by one processing child, across the
+// CIDRs and ClusterCIDRs controllers (see defaultConcurrentFetches and cidr_processing_child.go).
+// The child is killed at --cidr-source-processing-timeout, so nothing holds it longer.
 var processingLock sync.Mutex
 
 // retryAfter returns how soon a failed fetch is retried: after as long as the source has been
@@ -320,10 +321,9 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 		return nil, 0, nil
 	}
 	// One deadline covers the request: connect, headers and reading the body (the request context
-	// also bounds body reads). It does not interrupt processing once the body is read: nothing in
-	// that code takes a context, so it is bounded by its own limits (CEL cost, maxDocumentDepth,
-	// checkJSONPathCost). Without the deadline a slow or stalled server would hold the single
-	// reconcile worker, and with it every allowlist update, indefinitely.
+	// also bounds body reads). Processing the body has its own: it runs in a child process, killed
+	// at --cidr-source-processing-timeout (see cidr_processing_child.go). Without the deadline a
+	// slow or stalled server would hold a reconcile worker indefinitely.
 	opts := r.SourceOptions.withDefaults()
 	logCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, opts.FetchTimeout)
@@ -405,35 +405,18 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 	if err != nil {
 		return nil, 0, err
 	}
-	resp.Body = io.NopCloser(bytes.NewReader(raw))
 
-	// One response is processed at a time (see defaultConcurrentFetches): the memory guard's budget
-	// is half of the memory free when it starts, and two guards started together would each count
-	// on the same free memory.
+	// One response is processed at a time (see defaultConcurrentFetches): the child's memory
+	// budget is half of the memory free when it starts, and two children started together would
+	// each count on the same free memory.
 	processingLock.Lock()
-	defer processingLock.Unlock()
-
-	body, err := getHTTPResponseBody(resp)
-	if err != nil {
-		return nil, 0, err
-	}
-
-	// The size cap bounds the bytes, not what decoding them costs: a body of many tiny values takes
-	// 70-110x its size. The guard stops the decoder when it needs more than the memory budget.
-	guarded := newProcessingMemoryGuard(body, opts.MaxResponseBytes)
-	cidrValues, err := applyProcessorWithLimits(guarded, spec.CIDRsSource.Location.Processing, processorLimitsFrom(opts))
-	if overflow := capped.exceeded(); overflow != nil {
-		return nil, 0, overflow
-	}
-	if overBudget := guarded.exceeded(); overBudget != nil {
-		return nil, 0, overBudget
-	}
+	processingStart := time.Now()
+	cidrValues, dropped, err := processInChildProcess(logCtx, raw, resp.Header.Get("x-github-media-type"), spec.CIDRsSource.Location.Processing, opts)
+	processingElapsed := time.Since(processingStart)
+	processingLock.Unlock()
 	if err != nil {
 		return nil, 0, err // logged by the deferred function, with the source's fields
 	}
-
-	// Only CIDRs and IPs reach the status; see normalizeExternalCIDRs.
-	cidrValues, dropped = normalizeExternalCIDRs(cidrValues)
 	if dropped > 0 {
 		log.DefaultLogger.WithContext(logCtx).WithFields(logFields).
 			Warnf("ignored %d entries from the CIDR source that are not CIDRs or IP addresses", dropped)
@@ -459,7 +442,7 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 		return nil, 0, err
 	}
 
-	logFetchCompleted(logCtx, logFields, capped, time.Since(start), len(cidrValues))
+	logFetchCompleted(logCtx, logFields, capped, time.Since(start), processingElapsed, len(cidrValues))
 
 	return cidrValues, dropped, nil
 }

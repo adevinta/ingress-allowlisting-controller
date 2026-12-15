@@ -231,12 +231,13 @@ status and the reason is reported in its `UpToDate` condition.
 
 | Limit | Default | What it bounds |
 |---|---|---|
-| Fetch timeout | 30 s | Connecting, response headers and reading the body. It does **not** interrupt the processing of a response that is already read: that is bounded by the limits below |
+| Fetch timeout | 30 s | Connecting, response headers and reading the body. Processing the response has its own limit, the next one |
+| Processing time | 30 s | Processing one response: the GitHub unwrap, decoding, CEL or JSONPath. It runs in a child process, which is killed at this limit, whatever it is doing. See [Processing in a child process](#processing-in-a-child-process) |
 | Response size | 5 MiB | Bytes read from the response body |
 | CEL cost | 1,000,000 | Estimated cost (roughly: operations) of one CEL evaluation. Copies and comparisons of strings are charged by their bytes, a tenth per byte |
 | CEL strings | 4 KiB | The longest string a `cel` expression may work with: in the response, as a literal, or built with `+`, `bytes()` or `string()`. A constant, not a flag |
 | Entries | 25,000 | Distinct CIDRs one source may give, after dropping what isn't a CIDR or IP |
-| Processing memory | 30x the cap, or half the free memory | How much the heap may grow while a response is decoded. See below. Not a flag |
+| Processing memory | 30x the cap, or half the free memory | How much memory processing one response may use, in its child process. See below and [Processing in a child process](#processing-in-a-child-process) |
 | Nesting depth | 32 levels | How deeply the decoded response (JSON or YAML) may nest maps and lists. A constant, not a flag |
 | Field lengths | `uri` 2,048, `cel` 4,096, `jsonPath` 1,024 bytes | Set in the CRD: the API server refuses a longer value when the object is created or updated |
 | YAML aliases | refused | A response with a YAML alias (`*name`) fails. Anchors (`&name`) that no alias uses are fine. Not a flag |
@@ -320,8 +321,8 @@ Key properties:
   and 25,000 keeps both under about 1.25 MB. Select what you need with `cel` rather than raising
   the limit. An Ingress fails much earlier: all its annotations together may be at most 256 KiB,
   roughly 13,000 to 15,000 IPv4 CIDRs in `whitelist-source-range`, fewer for IPv6.
-- **The cost limit measures CPU, not memory.** Memory is bounded by the response size cap, which
-  limits the data an expression can work on.
+- **The cost limit measures CPU, not memory.** It stops most expensive expressions within
+  milliseconds. What it misses, the processing child's time and memory limits stop.
 - **Memory: a real feed needs about 15x its size, a hostile body 100x.** The AWS feed (2.6 MiB)
   takes about 40 MiB to decode. A body of many tiny values (`[[],[],…]`) takes 70 to 110 times
   its size, so a 5 MiB one would take about 500 MiB, kill the pod, and kill it again at every
@@ -331,12 +332,45 @@ Key properties:
   - **half of the free memory under `GOMEMLIMIT`**, so a small pod is protected too. The chart sets
     `GOMEMLIMIT` from the container's limit. Without it only the first applies, and the controller
     warns at startup.
-- **What you see when it trips.** Whoever wrote the object sees `Use a smaller source, or ask the
-  cluster admin` in the `UpToDate` condition. The admin sees an error in the controller log
+- **What you see when it trips.** Whoever wrote the object sees `Simplify the expression, use a
+  smaller source, or ask the cluster admin` in the `UpToDate` condition. The admin sees an error in the controller log
   (`limit=processing-memory`) that says what to change: more memory, or a higher
   `--cidr-source-max-response-bytes` together with more memory. A real feed that trips it needs
   one of those.
 - **Configurable, and validated at startup.** See [Configuring the guardrails](#configuring-the-guardrails).
+
+### Processing in a child process
+
+A limit inside the processing can only stop code that looks at it, and much of it doesn't: one
+CEL `==` on lists of lists, a JSONPath that selects the same list many times, or a CSV of one long
+line ran for minutes or took gigabytes within every other limit. And Go can't stop running code
+from outside. So the response is processed in a **child process**: the controller starts its own
+binary as `process-source`, gives it the response and gets the CIDRs back. The child does no
+network and no API calls.
+
+- **Time:** the child is killed after **30 s** (`--cidr-source-processing-timeout`, Helm:
+  `cidrSource.processingTimeout`, 1s to 10m), whatever it is doing, and its CPU and memory are
+  freed at once. Real feeds take well under a second, a few seconds at a CPU limit of 100m. The
+  condition says `processing the response took longer than 30s: the expression may be too complex
+  for this response. Simplify it, or ask the cluster admin`, and the log has
+  `limit=processing-timeout`.
+- **Memory:** the child stops once it uses more than its budget: the
+  [processing-memory budget](#resource-limits-on-remote-sources) by default, or
+  `--cidr-source-processing-memory-bytes` (Helm: `cidrSource.processingMemoryBytes`, at least
+  16 MiB). On Linux it also asks to be the first process the out-of-memory killer picks, so a spike
+  too fast for its own check kills the child and not the controller. The condition is the same as
+  for the memory guard: `…needs too much memory: more than N MiB of memory to process…`.
+- **One at a time.** Responses are still processed one at a time, so a source can make the others
+  wait at most the processing time. A source that keeps failing is
+  [retried less and less often](#retrying-a-failed-fetch).
+- **Everything else stays.** The CEL cost limit, the string, JSONPath and YAML limits and the entry
+  limit still apply inside the child, and stop most cases in milliseconds. The child's limits are
+  for what they miss.
+- **Cost:** starting the child takes some tens of milliseconds per fetch, at most every 5 minutes
+  per source. The controller logs how long processing took in its debug line
+  `fetched external CIDR source` (`processing`).
+- **A child that crashes or answers nothing usable** fails the fetch with `processing the response
+  failed (the details are in the controller log)`, and the log has what the child wrote to stderr.
 
 ### Retrying a failed fetch
 
@@ -580,6 +614,8 @@ cidrSource:
   jsonPathRecursiveDescents: 0   # see "No recursive descent"; more needs much more memory
   retryInterval: 5m              # see "Retrying a failed fetch"
   concurrentFetches: 4           # see "Slow sources and concurrent fetches"
+  processingTimeout: 30s         # see "Processing in a child process"
+  processingMemoryBytes: 0       # 0: the processing-memory budget
   applyDelay: 0s                 # see "Delaying new CIDRs from a source"
   allowlist: []                  # see "Restricting where sources can be fetched from"
   allowPrivateDestinations: false
@@ -592,7 +628,7 @@ Every key is optional; an unset key keeps the default. Things to know:
   affect how Ingress, Service, NetworkPolicy or Gateway objects consume the result.
 - **Invalid values stop the controller at startup.** A mask outside 1–32 (IPv4) or 1–128 (IPv6),
   a zero/negative timeout, size, cost limit, entry limit or retry interval, a negative apply delay,
-  a number of recursive descents outside 0–3, a number of concurrent fetches outside 1–64, or an allowlist entry that is not `scheme://host[:port]`
+  a number of recursive descents outside 0–3, a number of concurrent fetches outside 1–64, a processing timeout outside 1s–10m, a processing memory below 16 MiB (other than 0), or an allowlist entry that is not `scheme://host[:port]`
   (a wildcard, a path, credentials, another scheme, or `http://` without `--cidr-source-allow-insecure-http`) is rejected with a message naming the problem.
   Zero is *not* a way to switch a protection off, and it is not silently replaced by the default.
   The apply delay is the exception: it is off by default, and `0` keeps it off.
@@ -600,7 +636,7 @@ Every key is optional; an unset key keeps the default. Things to know:
 - **A tripped limit is logged.** When the timeout, size cap, CEL cost limit or entry limit rejects a fetch, the
   controller logs `…; rejecting external CIDR source: limit exceeded, keeping last-known-good
   allowlist` (preceded by the underlying error) with the fields `cidrs`, `namespace`, `uri`, `limit` (`fetch-timeout`,
-  `max-response-bytes`, `processing-memory`, `cel-cost-limit` or `max-entries`) and `configured` (the value that was exceeded). The
+  `max-response-bytes`, `processing-timeout`, `processing-memory`, `cel-cost-limit` or `max-entries`) and `configured` (the value that was exceeded). The
   reason is also written to the object's `UpToDate` condition.
 - **A CEL expression that fails on a response is logged.** The condition only says that it failed
   (see [Remote sources](#remote-sources)); the controller logs a warning `the CEL expression
@@ -623,7 +659,9 @@ Every key is optional; an unset key keeps the default. Things to know:
 | `--http-headers-enabled` | `false` | Enable reading Secrets and ConfigMaps as HTTP header sources for remote CIDR fetches (the `headersFrom` field; chart: `httpHeadersEnabled: true`). Requires `--cidr-source-allowlist`; only Secrets and ConfigMaps matching `--secret-label-selector` can be read. While it is off, `headersFrom` is ignored and no Secret or ConfigMap is read or watched. See [Headers from Secrets and ConfigMaps](#headers-from-secrets-and-configmaps-headersfrom). |
 | `--cidr-source-min-mask-ipv4` | `8` | Widest IPv4 prefix accepted from a remote CIDR source (range 1–32). See [Breadth limit](#breadth-limit-on-remote-sources). |
 | `--cidr-source-min-mask-ipv6` | `20` | Widest IPv6 prefix accepted from a remote CIDR source (range 1–128). |
-| `--cidr-source-fetch-timeout` | `30s` | Maximum time for fetching one remote source: connect, response headers and reading the body. Processing the response is bounded by the CEL cost limit and the checks on nesting depth and JSONPath, not by this timeout. See [Resource limits](#resource-limits-on-remote-sources). |
+| `--cidr-source-fetch-timeout` | `30s` | Maximum time for fetching one remote source: connect, response headers and reading the body. Processing the response has its own limit, `--cidr-source-processing-timeout`. See [Resource limits](#resource-limits-on-remote-sources). |
+| `--cidr-source-processing-timeout` | `30s` | Maximum time for processing one remote source's response (decoding, CEL, JSONPath), 1s to 10m. It runs in a child process, killed at this limit. See [Processing in a child process](#processing-in-a-child-process). |
+| `--cidr-source-processing-memory-bytes` | `0` *(the processing-memory budget)* | Maximum memory for processing one remote source's response, in its child process. 0 uses 30x `--cidr-source-max-response-bytes` or half of the free memory under `GOMEMLIMIT`, whichever is smaller. At least 16 MiB when set. |
 | `--cidr-source-max-response-bytes` | `5242880` | Maximum size of a remote source response body (5 MiB). A larger body fails the fetch; it is never truncated. Decoding may use up to 30x this in memory (see [Resource limits](#resource-limits-on-remote-sources)). |
 | `--cidr-source-cel-cost-limit` | `1000000` | Maximum estimated cost of one CEL expression evaluated on a remote source. |
 | `--cidr-source-jsonpath-recursive-descents` | `0` *(refused)* | How many recursive descents (`..`) a `jsonPath` expression may use, 0 to 3. Each needs about 150 bytes of memory per byte of string in the response, times the depth for each further one: raise the memory limit with it. See [No recursive descent](#resource-limits-on-remote-sources). |
