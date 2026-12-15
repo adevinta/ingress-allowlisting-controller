@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	v1 "k8s.io/api/core/v1"
@@ -23,6 +24,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
@@ -156,6 +158,13 @@ func (r *CIDRReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	// retry is set when a remote source did not produce a usable list, so it is fetched again soon
 	// instead of waiting for the next watch event or resync.
 	retry := fetchErr != nil
+	// failingFor is how long the source has been failing, before this reconcile: 0 if it wasn't.
+	var failingFor time.Duration
+	for _, c := range cidrs.GetStatus().Conditions {
+		if c.Type == ipamv1alpha1.CIDRsStatusConditionTypeUpToDate && c.Status == v1.ConditionFalse && !c.LastTransitionTime.IsZero() {
+			failingFor = max(r.clock().Sub(c.LastTransitionTime.Time), 0)
+		}
+	}
 
 	if fetchErr != nil {
 		status = cidrs.GetStatus()
@@ -244,12 +253,10 @@ func (r *CIDRReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.
 	after := requeue
 	if retry {
 		// A failed fetch would otherwise wait for the next watch event or resync (hours), so retry
-		// it on a fixed interval: quick enough to recover from a short outage, slow enough not to
-		// hammer a broken feed. A shorter spec.requeueAfter wins.
-		after = opts.RetryInterval
-		if requeue > 0 && requeue < after {
-			after = requeue
-		}
+		// it: soon after a short outage, less and less often for a source that keeps failing. A
+		// shorter spec.requeueAfter doesn't make it sooner: it would let a failing source take a
+		// worker at every interval.
+		after = retryAfter(failingFor, opts.RetryInterval)
 	}
 	// A held CIDR is used by the first fetch after it is due: without spec.requeueAfter, or with a
 	// longer one, that fetch would only come with the next watch event or resync.
@@ -274,11 +281,25 @@ func (r *CIDRReconciler) clock() time.Time {
 	return time.Now()
 }
 
-// minRequeueAfter is the shortest spec.requeueAfter the controller honours. One worker fetches
+// minRequeueAfter is the shortest spec.requeueAfter the controller honours. A few workers fetch
 // every remote source of a kind in turn, so an object asking for, say, 1ms would refetch its
-// source (up to 5 MiB) nonstop and delay every other object's update. The CRD refuses smaller
-// values too; this also covers objects created before that check, or with it not enforced.
-const minRequeueAfter = time.Minute
+// source (up to 5 MiB) nonstop and delay every other object's update. IP lists rarely change, so
+// refetching more often than every 5 minutes buys nothing. The CRD refuses values below 1m; this
+// raises 1m to 5m too, and covers objects created before that check, or with it not enforced.
+const minRequeueAfter = 5 * time.Minute
+
+// processingLock lets one response be decoded and processed at a time, across the CIDRs and
+// ClusterCIDRs controllers (see defaultConcurrentFetches).
+var processingLock sync.Mutex
+
+// retryAfter returns how soon a failed fetch is retried: after as long as the source has been
+// failing (failingFor, from the UpToDate condition), at least retryInterval and at most
+// maxRetryInterval, or retryInterval if that is longer. A source that keeps failing is then
+// retried about twice as late each time, so a broken or slow one doesn't take a worker every few
+// minutes for days. An edit of the object reconciles it at once, whatever the wait.
+func retryAfter(failingFor, retryInterval time.Duration) time.Duration {
+	return min(max(failingFor, retryInterval), max(maxRetryInterval, retryInterval))
+}
 
 // effectiveRequeueAfter returns how soon an object is reconciled again: spec.requeueAfter, raised
 // to minRequeueAfter, or 0 when it is unset. raised says the value was raised.
@@ -375,13 +396,25 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 	// Cap the body before any parser sees it. The overflow is checked after processing whatever the
 	// parser returned, so a truncated document can never be accepted as a complete one.
 	capped := newCappedBody(resp.Body, opts.MaxResponseBytes)
-	resp.Body = capped
+	// Read in full, within the fetch timeout, before waiting for processingLock: a slow source then
+	// holds only its own worker while it sends, never the processing of the others.
+	raw, err := io.ReadAll(capped)
+	if overflow := capped.exceeded(); overflow != nil {
+		return nil, 0, overflow
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(raw))
+
+	// One response is processed at a time (see defaultConcurrentFetches): the memory guard's budget
+	// is half of the memory free when it starts, and two guards started together would each count
+	// on the same free memory.
+	processingLock.Lock()
+	defer processingLock.Unlock()
 
 	body, err := getHTTPResponseBody(resp)
 	if err != nil {
-		if overflow := capped.exceeded(); overflow != nil {
-			return nil, 0, overflow
-		}
 		return nil, 0, err
 	}
 
@@ -535,7 +568,8 @@ func (r *CIDRReconciler) SetupWithManager(mgr ctrl.Manager, namePrefix string) e
 	} else {
 		build = build.Named(fmt.Sprintf("%T", r.CIDRs))
 	}
-	build = build.For(r.CIDRs, builder.WithPredicates(ignoreStatusOnlyUpdates))
+	build = build.For(r.CIDRs, builder.WithPredicates(ignoreStatusOnlyUpdates)).
+		WithOptions(controller.Options{MaxConcurrentReconciles: r.SourceOptions.withDefaults().ConcurrentFetches})
 	if r.HTTPHeadersEnabled {
 		build = build.Watches(
 			&v1.Secret{},

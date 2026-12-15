@@ -83,8 +83,9 @@ type CIDRsSource struct {
 
 // CIDRsSpec defines the desired state of CIDRs
 type CIDRsSpec struct {
-	// RequeueAfter is how often a remote source is fetched again (e.g. 15m). At least 1m: one worker
-	// fetches every source in turn, so a shorter interval would delay every other object.
+	// RequeueAfter is how often a remote source is fetched again (e.g. 15m). At least 1m, and the
+	// controller raises anything below 5m to 5m: a few workers fetch every source in turn, so a
+	// shorter interval would delay every other object, and IP lists rarely change.
 	// +kubebuilder:validation:Optional
 	// +kubebuilder:validation:XValidation:rule="duration(self) >= duration('1m')",message="requeueAfter must be at least 1m"
 	RequeueAfter *metav1.Duration `json:"requeueAfter,omitempty"`

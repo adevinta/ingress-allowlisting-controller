@@ -42,11 +42,27 @@ const (
 	// needs a matching raise of the pod memory limit.
 	defaultMaxResponseBytes int64 = 5 << 20 // 5 MiB
 
-	// defaultRetryInterval is how soon a failed fetch is retried. Without it a failed fetch is only
-	// retried on the next watch event or resync (~10h by default), so a short outage of the feed
-	// would leave the allowlist stale for hours. One attempt per object every few minutes recovers
-	// quickly without hammering a broken feed or the single reconcile worker.
+	// defaultRetryInterval is how soon a failed fetch is first retried. Without it a failed fetch is
+	// only retried on the next watch event or resync (~10h by default), so a short outage of the feed
+	// would leave the allowlist stale for hours. A source that keeps failing is retried less and less
+	// often, up to maxRetryInterval (see retryAfter).
 	defaultRetryInterval = 5 * time.Minute
+
+	// maxRetryInterval is the longest wait between two retries of a source that keeps failing,
+	// unless --cidr-source-retry-interval is longer. IP lists rarely change: an hour keeps a broken
+	// or slow source from taking a worker every few minutes, and an edit of the object still
+	// reconciles it at once.
+	maxRetryInterval = time.Hour
+
+	// defaultConcurrentFetches is how many sources of one kind (CIDRs, ClusterCIDRs) are fetched at
+	// the same time. With one, a few sources answering just under the fetch timeout delay every
+	// other object's update. Only the waiting is parallel: decoding a response, JSONPath and CEL run
+	// one at a time (processingLock), so the processing-memory guard's budget stays right.
+	defaultConcurrentFetches = 4
+
+	// maxConcurrentFetches bounds --cidr-source-concurrent-fetches: each fetch can hold one response
+	// of up to the size cap in memory while it waits for its turn to be processed.
+	maxConcurrentFetches = 64
 
 	// defaultCELCostLimit caps the estimated cost of one CEL evaluation (roughly: operations
 	// performed). The documented AWS filter+map over a ~10,000-prefix feed costs about 130,000, so
@@ -85,9 +101,12 @@ type CIDRSourceOptions struct {
 	// at most maxJSONPathRecursiveDescents. 0, the default, refuses them: client-go's .. walks
 	// every byte of every string, about 150 bytes of memory per byte of string in the response.
 	JSONPathRecursiveDescents int
-	// RetryInterval is how soon a failed fetch is retried. An object whose spec.requeueAfter is
-	// shorter is retried at that interval instead.
+	// RetryInterval is how soon a failed fetch is first retried. A source that keeps failing is
+	// retried after as long as it has been failing, up to maxRetryInterval (see retryAfter).
 	RetryInterval time.Duration
+	// ConcurrentFetches is how many sources of one kind are fetched at the same time; see
+	// defaultConcurrentFetches.
+	ConcurrentFetches int
 	// ApplyDelay is how long a CIDR new to a remote source waits in status.pending before it is
 	// used. CIDRs the source removes are never delayed. 0, the default, uses new CIDRs right away.
 	// See cidr_apply_delay.go.
@@ -118,6 +137,8 @@ func DefaultCIDRSourceOptions() CIDRSourceOptions {
 		CELCostLimit:     defaultCELCostLimit,
 		MaxEntries:       defaultMaxEntries,
 		RetryInterval:    defaultRetryInterval,
+
+		ConcurrentFetches: defaultConcurrentFetches,
 	}
 }
 
@@ -144,6 +165,9 @@ func (o CIDRSourceOptions) withDefaults() CIDRSourceOptions {
 	}
 	if o.RetryInterval == 0 {
 		o.RetryInterval = d.RetryInterval
+	}
+	if o.ConcurrentFetches == 0 {
+		o.ConcurrentFetches = d.ConcurrentFetches
 	}
 	return o
 }
@@ -175,6 +199,9 @@ func (o CIDRSourceOptions) Validate() error {
 	}
 	if o.RetryInterval <= 0 {
 		errs = append(errs, fmt.Errorf("retry-interval must be positive, got %s", o.RetryInterval))
+	}
+	if o.ConcurrentFetches < 1 || o.ConcurrentFetches > maxConcurrentFetches {
+		errs = append(errs, fmt.Errorf("concurrent-fetches must be between 1 and %d, got %d", maxConcurrentFetches, o.ConcurrentFetches))
 	}
 	if o.ApplyDelay < 0 {
 		errs = append(errs, fmt.Errorf("apply-delay must not be negative, got %s", o.ApplyDelay))
@@ -297,6 +324,7 @@ func (o CIDRSourceOptions) LogEffective() {
 		"maxEntries":                o.MaxEntries,
 		"jsonPathRecursiveDescents": o.JSONPathRecursiveDescents,
 		"retryInterval":             o.RetryInterval.String(),
+		"concurrentFetches":         o.ConcurrentFetches,
 		"applyDelay":                o.ApplyDelay.String(),
 		"allowlist":                 o.Allowlist,
 		"allowPrivateDestinations":  o.AllowPrivateDestinations,

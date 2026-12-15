@@ -448,6 +448,8 @@ func TestCIDRSourceOptionsValidate(t *testing.T) {
 		{"max entries negative", func(o *CIDRSourceOptions) { o.MaxEntries = -1 }, "max-entries"},
 		{"retry interval zero", func(o *CIDRSourceOptions) { o.RetryInterval = 0 }, "retry-interval"},
 		{"retry interval negative", func(o *CIDRSourceOptions) { o.RetryInterval = -time.Minute }, "retry-interval"},
+		{"concurrent fetches zero", func(o *CIDRSourceOptions) { o.ConcurrentFetches = 0 }, "concurrent-fetches must be between 1 and 64"},
+		{"concurrent fetches too many", func(o *CIDRSourceOptions) { o.ConcurrentFetches = 65 }, "concurrent-fetches must be between 1 and 64"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -462,7 +464,7 @@ func TestCIDRSourceOptionsValidate(t *testing.T) {
 	t.Run("all problems are reported together", func(t *testing.T) {
 		err := CIDRSourceOptions{}.Validate()
 		require.Error(t, err)
-		for _, name := range []string{"min-mask-ipv4", "min-mask-ipv6", "fetch-timeout", "max-response-bytes", "cel-cost-limit", "max-entries", "retry-interval"} {
+		for _, name := range []string{"min-mask-ipv4", "min-mask-ipv6", "fetch-timeout", "max-response-bytes", "cel-cost-limit", "max-entries", "retry-interval", "concurrent-fetches"} {
 			assert.Contains(t, err.Error(), name)
 		}
 	})
@@ -472,6 +474,10 @@ func TestCIDRSourceOptionsValidate(t *testing.T) {
 		o.MinMaskIPv4, o.MinMaskIPv6 = 1, 1
 		require.NoError(t, o.Validate())
 		o.MinMaskIPv4, o.MinMaskIPv6 = 32, 128
+		require.NoError(t, o.Validate())
+		o.ConcurrentFetches = 1
+		require.NoError(t, o.Validate())
+		o.ConcurrentFetches = 64
 		require.NoError(t, o.Validate())
 	})
 }
@@ -498,6 +504,7 @@ func TestCIDRSourceOptionsDefaults(t *testing.T) {
 	assert.Equal(t, uint64(1_000_000), d.CELCostLimit)
 	assert.Equal(t, 25_000, d.MaxEntries)
 	assert.Equal(t, 5*time.Minute, d.RetryInterval)
+	assert.Equal(t, 4, d.ConcurrentFetches)
 }
 
 func TestConfiguredMinMaskIsHonouredOnFetch(t *testing.T) {
@@ -603,9 +610,9 @@ func TestFailedFetchIsRetried(t *testing.T) {
 		{"failure without requeueAfter uses the default retry interval", failing.URL, 0, CIDRSourceOptions{}, reconcile.Result{RequeueAfter: defaultRetryInterval}},
 		{"failure uses the configured retry interval", failing.URL, 0, CIDRSourceOptions{RetryInterval: 2 * time.Minute}, reconcile.Result{RequeueAfter: 2 * time.Minute}},
 		{"failure with a longer requeueAfter is retried sooner", failing.URL, 30 * time.Minute, CIDRSourceOptions{}, reconcile.Result{RequeueAfter: defaultRetryInterval}},
-		{"failure with a shorter requeueAfter keeps it", failing.URL, time.Minute, CIDRSourceOptions{}, reconcile.Result{RequeueAfter: time.Minute}},
+		{"failure with a shorter requeueAfter is not retried sooner", failing.URL, time.Minute, CIDRSourceOptions{RetryInterval: 10 * time.Minute}, reconcile.Result{RequeueAfter: 10 * time.Minute}},
 		{"an empty list refused as removing all CIDRs is retried", empty.URL, 0, CIDRSourceOptions{}, reconcile.Result{RequeueAfter: defaultRetryInterval}},
-		{"an empty list with a shorter requeueAfter keeps it", empty.URL, time.Minute, CIDRSourceOptions{}, reconcile.Result{RequeueAfter: time.Minute}},
+		{"an empty list with a shorter requeueAfter is not retried sooner", empty.URL, time.Minute, CIDRSourceOptions{RetryInterval: 10 * time.Minute}, reconcile.Result{RequeueAfter: 10 * time.Minute}},
 		{"success without requeueAfter is not requeued", healthy.URL, 0, CIDRSourceOptions{}, reconcile.Result{}},
 		{"success keeps the normal requeueAfter", healthy.URL, 30 * time.Minute, CIDRSourceOptions{}, reconcile.Result{RequeueAfter: 30 * time.Minute}},
 	}

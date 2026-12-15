@@ -115,7 +115,9 @@ spec:
   on the response…`). The log warning names the source (`cidrs`, `namespace`, `uri`), and holds
   at most 2 KiB of the details, saying how much was left out: a JSONPath filter on a map, for
   example, prints the whole map
-- `requeueAfter` — how often to re-fetch (e.g. `30m`, `1h`)
+- `requeueAfter` — how often to re-fetch (e.g. `30m`, `1h`). At least `5m`: the CRD accepts `1m`
+  and up, and a shorter value is raised to `5m`, which the `UpToDate` condition says. IP lists
+  rarely change, so refetching more often buys nothing, and it takes a worker each time
 - `headersFrom` — a list; each entry references a `secretRef` and/or a `configMapRef` whose keys
   are sent as HTTP request headers (the key is the header name, the value the header value). A
   key in both the ConfigMap and the Secret of one entry is sent once, with the **Secret's** value
@@ -219,9 +221,11 @@ Key properties:
 
 ### Resource limits on remote sources
 
-The fetch and the processing of its result run inside the controller's single reconcile worker,
-so one source that is slow, huge, or paired with an expensive expression would otherwise stall
-**every** allowlist update in the cluster (and a large enough body would get the pod OOM-killed).
+The fetch and the processing of its result run inside one of a few reconcile workers, and
+responses are processed one at a time (see
+[Slow sources and concurrent fetches](#slow-sources-and-concurrent-fetches)), so one source that
+is slow, huge, or paired with an expensive expression would otherwise stall **every** allowlist
+update in the cluster (and a large enough body would get the pod OOM-killed).
 These limits turn those cases into an ordinary failed fetch: the object keeps its last-known-good
 status and the reason is reported in its `UpToDate` condition.
 
@@ -338,15 +342,38 @@ Key properties:
 When a fetch fails (network error, non-200 status, a tripped guardrail or access control), or
 returns nothing usable so the update is refused as removing all CIDRs, the
 object keeps its last-known-good status and is retried after **5 minutes**
-(`--cidr-source-retry-interval`, Helm: `cidrSource.retryInterval`). If the object's
-`spec.requeueAfter` is shorter, that interval is used instead. Once a fetch succeeds again, the
-object goes back to its normal `requeueAfter` schedule (or, without one, to being reconciled only
-on changes).
+(`--cidr-source-retry-interval`, Helm: `cidrSource.retryInterval`). A source that keeps failing
+is retried **less and less often**: after as long as it has been failing, up to **1 hour** (or the
+retry interval, if that is longer). For example, after 5, 5, 10, 20 and 40 minutes, then every
+hour. How long it has been failing comes from the `lastTransitionTime` of its `UpToDate`
+condition, so a restart doesn't reset it. A shorter `spec.requeueAfter` doesn't make a retry
+sooner. Editing the object reconciles it at once, whatever the wait. Once a fetch succeeds
+again, the object goes back to its normal `requeueAfter` schedule (or, without one, to being
+reconciled only on changes).
 
-Without this, a failed fetch would only be retried on the next change to the object or the
+Without retries, a failed fetch would only be retried on the next change to the object or the
 periodic resync, which can be hours away, leaving the allowlist stale long after a short outage
-of the feed. The fixed interval keeps the load on a broken feed to one request per object per
-interval.
+of the feed. The back-off keeps a feed that is broken for days from taking a worker every few
+minutes.
+
+### Slow sources and concurrent fetches
+
+All `CIDRs` objects share one controller, and all `ClusterCIDRs` another. Each fetches
+**4 sources at the same time** (`--cidr-source-concurrent-fetches`, Helm:
+`cidrSource.concurrentFetches`, 1 to 64). A source that answers slowly holds one of them for up
+to the fetch timeout, 30 s. With a single one, whoever can create `CIDRs` objects could point a
+few at a host that answers just under the timeout, and every other namespace's update would wait,
+including the removal of a CIDR from its feed.
+
+- **Only the waiting is parallel.** A response is read in full first, within the fetch timeout.
+  Decoding it, JSONPath and CEL then run one at a time, across both controllers: the
+  [processing-memory guard](#resource-limits-on-remote-sources) counts on the memory that is free
+  when it starts, and two at once would each count on the same memory.
+- **Memory:** each fetch can hold one response of up to `--cidr-source-max-response-bytes` while
+  it waits for its turn, so 4 hold up to 20 MiB at the default size cap.
+- **What still applies:** a `ClusterCIDRs` can only be created by an admin, and
+  `--cidr-source-allowlist` decides which hosts can be fetched at all. With both, a tenant can
+  only slow down other tenants' `CIDRs` objects, and only through an allowed host.
 
 ### Delaying new CIDRs from a source
 
@@ -550,7 +577,8 @@ cidrSource:
   celCostLimit: 1000000
   maxEntries: 25000
   jsonPathRecursiveDescents: 0   # see "No recursive descent"; more needs much more memory
-  retryInterval: 5m
+  retryInterval: 5m              # see "Retrying a failed fetch"
+  concurrentFetches: 4           # see "Slow sources and concurrent fetches"
   applyDelay: 0s                 # see "Delaying new CIDRs from a source"
   allowlist: []                  # see "Restricting where sources can be fetched from"
   allowPrivateDestinations: false
@@ -563,7 +591,7 @@ Every key is optional; an unset key keeps the default. Things to know:
   affect how Ingress, Service, NetworkPolicy or Gateway objects consume the result.
 - **Invalid values stop the controller at startup.** A mask outside 1–32 (IPv4) or 1–128 (IPv6),
   a zero/negative timeout, size, cost limit, entry limit or retry interval, a negative apply delay,
-  a number of recursive descents outside 0–3, or an allowlist entry that is not `scheme://host[:port]`
+  a number of recursive descents outside 0–3, a number of concurrent fetches outside 1–64, or an allowlist entry that is not `scheme://host[:port]`
   (a wildcard, a path, credentials, another scheme, or `http://` without `--cidr-source-allow-insecure-http`) is rejected with a message naming the problem.
   Zero is *not* a way to switch a protection off, and it is not silently replaced by the default.
   The apply delay is the exception: it is off by default, and `0` keeps it off.
@@ -582,8 +610,7 @@ Every key is optional; an unset key keeps the default. Things to know:
   the object's `cidrs`, `namespace` and `uri`) and one `external CIDR source redirected` line for
   every redirect hop (`from`, `to`). Nothing is logged at `info` for a healthy fetch.
 - **Loosening them is a trade-off.** A smaller minimum mask accepts wider blocks, and larger size,
-  time or cost limits let a broken feed consume more of the single reconcile worker before it is
-  stopped. Raise them only for a feed you have measured.
+  time or cost limits let a broken feed hold a worker longer before it is stopped. Raise them only for a feed you have measured.
 - **They are global.** One set of values applies to all `CIDRs` and `ClusterCIDRs` objects; there
   is no per-object override.
 
@@ -600,7 +627,8 @@ Every key is optional; an unset key keeps the default. Things to know:
 | `--cidr-source-cel-cost-limit` | `1000000` | Maximum estimated cost of one CEL expression evaluated on a remote source. |
 | `--cidr-source-jsonpath-recursive-descents` | `0` *(refused)* | How many recursive descents (`..`) a `jsonPath` expression may use, 0 to 3. Each needs about 150 bytes of memory per byte of string in the response, times the depth for each further one: raise the memory limit with it. See [No recursive descent](#resource-limits-on-remote-sources). |
 | `--cidr-source-max-entries` | `25000` | Maximum number of distinct CIDRs one remote source may give. More fail the fetch, and the last-known-good list is kept. See [Resource limits](#resource-limits-on-remote-sources). |
-| `--cidr-source-retry-interval` | `5m` | How soon a failed remote fetch is retried. An object with a shorter `spec.requeueAfter` is retried at that interval instead. See [Retrying a failed fetch](#retrying-a-failed-fetch). |
+| `--cidr-source-retry-interval` | `5m` | How soon a failed remote fetch is first retried. A source that keeps failing is then retried after as long as it has been failing, up to 1h (or this interval, if longer). See [Retrying a failed fetch](#retrying-a-failed-fetch). |
+| `--cidr-source-concurrent-fetches` | `4` | How many remote sources of one kind (`CIDRs`, `ClusterCIDRs`) are fetched at the same time, 1 to 64. Responses are still processed one at a time. Each fetch can hold one response of up to `--cidr-source-max-response-bytes` while it waits. See [Slow sources and concurrent fetches](#slow-sources-and-concurrent-fetches). |
 | `--cidr-source-apply-delay` | `0` *(off)* | How long a CIDR new to a remote source waits in `status.pending` before it is used, e.g. `24h`. Only additions from the source's response wait: CIDRs the source removes are taken out right away, and `spec.cidrs`, the first list of a new object, and a source changed in the spec (`uri`, `cel`, `jsonPath`, `format`) are used right away. See [Delaying new CIDRs from a source](#delaying-new-cidrs-from-a-source). |
 | `--cidr-source-allowlist` | *(empty: any host)* | Origin a remote CIDR source may be fetched from, as `scheme://host[:port]`; a bare `host[:port]` means https. Repeat the flag or comma-separate to allow several. See [Restricting where sources can be fetched from](#restricting-where-sources-can-be-fetched-from). |
 | `--cidr-source-allow-insecure-http` | `false` | Allow remote sources over plain `http`, and `http://` allowlist entries. By default only `https` is fetched. `headersFrom` values are never sent over `http`, and a redirect from `https` to `http` is always refused. See [Restricting where sources can be fetched from](#restricting-where-sources-can-be-fetched-from). |
