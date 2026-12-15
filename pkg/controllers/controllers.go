@@ -181,6 +181,9 @@ func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
 	if traefik, ok := l7Writers[writers.TraefikControllerName].(*writers.TraefikL7Writer); ok {
 		traefik.SetRouteReader(mgr.GetAPIReader())
 	}
+	if istio, ok := l7Writers[writers.IstioControllerName].(*writers.IstioL7Writer); ok {
+		istio.SetAPIReader(mgr.GetAPIReader())
+	}
 
 	if _, ok := l4Writers[writers.IstioControllerName]; ok {
 		setupLog.Infof("detected Istio: enabling Istio writers")
