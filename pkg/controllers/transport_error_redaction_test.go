@@ -1,10 +1,12 @@
 package controllers
 
 import (
+	"bufio"
 	"crypto/tls"
 	"net"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,6 +19,11 @@ const transportFailureText = "Failed to get CIDRs from http source: the request 
 
 // rawServer accepts connections on 127.0.0.1 and writes reply to each, over TLS when tlsConfig is
 // set. It stands for any service a CIDRs object can point at, HTTP or not.
+//
+// It reads the request before it replies. Go's client fails with readLoopPeekFailLocked, without
+// the reply, when bytes arrive before it has written its request; and closing a connection with
+// the request still unread can reset it before the client reads the reply. Either made the tests
+// below fail about once in a thousand runs.
 func rawServer(t *testing.T, tlsConfig *tls.Config, reply string) string {
 	t.Helper()
 	var ln net.Listener
@@ -37,6 +44,8 @@ func rawServer(t *testing.T, tlsConfig *tls.Config, reply string) string {
 			if tlsConn, ok := conn.(*tls.Conn); ok {
 				_ = tlsConn.Handshake()
 			}
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+			_, _ = http.ReadRequest(bufio.NewReader(conn))
 			_, _ = conn.Write([]byte(reply))
 			_ = conn.Close()
 		}
