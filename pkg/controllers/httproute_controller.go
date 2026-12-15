@@ -64,7 +64,18 @@ func (r *HTTPRouteAllowlistingReconciler) managedByValue() string {
 	return managedByLabel(r.Prefix)
 }
 
+// Reconcile writes the allowlist policies of one HTTPRoute (see reconcile). A route a namespace
+// selector refused is reconciled again when the namespace labels it was refused with expire.
 func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
+	ctx, recheck := withLabelRecheck(ctx)
+	result, err := r.reconcile(ctx, req)
+	if err == nil && result.RequeueAfter == 0 {
+		result.RequeueAfter = recheck.after(r.namespaceLabels().now())
+	}
+	return result, err
+}
+
+func (r *HTTPRouteAllowlistingReconciler) reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := log.DefaultLogger.WithContext(ctx).WithField("httproute", req.NamespacedName)
 
 	httproute := gatewayApiv1.HTTPRoute{}

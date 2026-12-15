@@ -261,6 +261,11 @@ func publicOnlyControl(_, address string, _ syscall.RawConn) error {
 
 const maxSourceRedirects = 10
 
+// maxSourceResponseHeaderBytes caps the response headers of a source. Go's default is 10 MiB, all
+// held in memory before the body is read; a feed sends a few KiB. Over it, the fetch fails as a
+// transport error.
+const maxSourceResponseHeaderBytes = 64 << 10
+
 // newSourceHTTPClient builds the client used to fetch one remote source. Connections are not
 // reused: fetches are infrequent, and a fresh client per fetch keeps the allowlist and destination
 // policy trivially correct with no shared state.
@@ -280,6 +285,7 @@ func newSourceHTTPClient(opts CIDRSourceOptions, origins []allowedOrigin, refHea
 		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
 	}
 	transport.DisableKeepAlives = true
+	transport.MaxResponseHeaderBytes = maxSourceResponseHeaderBytes
 	if !opts.AllowPrivateDestinations {
 		dialer := &net.Dialer{Timeout: 30 * time.Second, Control: publicOnlyControl}
 		transport.DialContext = dialer.DialContext
@@ -364,9 +370,11 @@ func redactURI(uri string) string {
 	return redactURL(u)
 }
 
-// redactURL is redactURI for a parsed URL.
+// redactURL is redactURI for a parsed URL, cut to maxLoggedCauseBytes: a redirect target comes
+// from the response, and its Location may be up to maxSourceResponseHeaderBytes long. It goes
+// into the log, and into the condition when a redirect is refused.
 func redactURL(u *url.URL) string {
-	return (&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String()
+	return cutLogged((&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String())
 }
 
 // redactFetchError redacts the URL Go puts into a failed request's error (it masks only the
