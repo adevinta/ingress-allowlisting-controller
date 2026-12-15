@@ -350,6 +350,10 @@ func newIngress(namespace, name, cidrs, clustercidrs string) *networkingv1.Ingre
 }
 
 func TestMain(m *testing.M) {
+	// An in-process run of main() starts this test binary as its processing child.
+	if len(os.Args) > 1 && os.Args[1] == controllers.ProcessingChildArg {
+		os.Exit(controllers.RunProcessingChild(os.Stdin, os.Stdout))
+	}
 	if os.Getenv("RUN_INTEGRATION_TESTS") == "true" {
 		testenv = env.New()
 		// Use pre-defined environment funcs to create a kind cluster prior to test run

@@ -59,19 +59,30 @@ type processingMemoryError struct {
 	// limitedByMemory says the budget is what the memory limit leaves (more memory raises it),
 	// not 30 times the size cap (a higher --cidr-source-max-response-bytes raises it).
 	limitedByMemory bool
+	// configured says the budget is --cidr-source-processing-memory-bytes.
+	configured bool
+	// killed says the processing child was killed from outside, most likely by the out-of-memory
+	// killer, before it could see the budget used up itself.
+	killed bool
 	// memoryLimit is the Go memory limit, 0 when there is none; responseCap is the size cap.
 	memoryLimit int64
 	responseCap int64
 }
 
 func (e *processingMemoryError) Error() string {
-	return fmt.Sprintf("%v: more than %d MiB of memory to decode (the response is too large, or has too many small values, for the memory of the controller). Use a smaller source, or ask the cluster admin: the controller log says what to change",
+	return fmt.Sprintf("%v: more than %d MiB of memory to process (the response is too large or has too many small values, or the expression makes too much of it, for the memory of the controller). Simplify the expression, use a smaller source, or ask the cluster admin: the controller log says what to change",
 		errProcessingMemory, e.budget>>20)
 }
 
 // adminHint says what the admin of the controller can change to let this source through. It goes
 // into the log, with memoryLimit and responseCap.
 func (e *processingMemoryError) adminHint() string {
+	if e.killed {
+		return "the processing child was killed, most likely by the out-of-memory killer before it saw its budget used up: give the controller more memory, or lower --cidr-source-processing-memory-bytes"
+	}
+	if e.configured {
+		return "it needs more than --cidr-source-processing-memory-bytes: raise it together with the memory limit of the controller, or use a smaller source"
+	}
 	if e.limitedByMemory {
 		return "the memory limit leaves too little for it: give the controller more memory (the chart sets GOMEMLIMIT from the container's limit), or use a smaller source"
 	}
@@ -152,6 +163,7 @@ type processingMemoryGuard struct {
 	budget uint64
 
 	limitedByMemory bool
+	configured      bool
 	memoryLimit     int64
 	responseCap     int64
 
@@ -162,8 +174,14 @@ type processingMemoryGuard struct {
 }
 
 func newProcessingMemoryGuard(r io.Reader, maxResponseBytes int64) *processingMemoryGuard {
-	g := &processingMemoryGuard{r: r, memoryLimit: currentMemoryLimit(), responseCap: maxResponseBytes}
-	g.budget, g.limitedByMemory = processingMemoryBudget(maxResponseBytes)
+	budget, limitedByMemory := processingMemoryBudget(maxResponseBytes)
+	return newProcessingMemoryGuardWithBudget(r, budget, limitedByMemory, currentMemoryLimit(), maxResponseBytes)
+}
+
+// newProcessingMemoryGuardWithBudget is newProcessingMemoryGuard with a budget the caller worked
+// out: the processing child gets it from the controller, which knows how much memory it uses.
+func newProcessingMemoryGuardWithBudget(r io.Reader, budget uint64, limitedByMemory bool, memoryLimit, maxResponseBytes int64) *processingMemoryGuard {
+	g := &processingMemoryGuard{r: r, budget: budget, limitedByMemory: limitedByMemory, memoryLimit: memoryLimit, responseCap: maxResponseBytes}
 	objects := heapObjectsBytes()
 	g.baseLive = liveHeapBytes()
 	if g.baseLive == 0 {
@@ -213,7 +231,7 @@ func (g *processingMemoryGuard) check() *processingMemoryError {
 		growth = live - g.baseLive
 	}
 	if growth > g.budget {
-		return &processingMemoryError{budget: g.budget, limitedByMemory: g.limitedByMemory, memoryLimit: g.memoryLimit, responseCap: g.responseCap}
+		return &processingMemoryError{budget: g.budget, limitedByMemory: g.limitedByMemory, configured: g.configured, memoryLimit: g.memoryLimit, responseCap: g.responseCap}
 	}
 	g.armAt = heapObjectsBytes() + max(g.budget-growth, g.budget/8)
 	return nil

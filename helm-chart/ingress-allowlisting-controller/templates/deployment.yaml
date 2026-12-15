@@ -115,6 +115,12 @@ spec:
 {{- with .concurrentFetches }}
         - "--cidr-source-concurrent-fetches={{ . }}"
 {{- end }}
+{{- with .processingTimeout }}
+        - "--cidr-source-processing-timeout={{ . }}"
+{{- end }}
+{{- with .processingMemoryBytes }}
+        - "--cidr-source-processing-memory-bytes={{ int64 . }}"
+{{- end }}
 {{- with .applyDelay }}
         - "--cidr-source-apply-delay={{ . }}"
 {{- end }}
