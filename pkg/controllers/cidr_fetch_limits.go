@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"time"
-	"unicode/utf8"
 
 	"cel.dev/cel-go/interpreter"
 	log "github.com/adevinta/go-log-toolkit"
@@ -415,24 +414,7 @@ func logResponseFailure(logCtx context.Context, fields map[string]interface{}, e
 	}
 	log.DefaultLogger.WithContext(logCtx).
 		WithFields(fields).
-		Warnf("%s (the UpToDate condition doesn't show the details, as they can quote the response): %s", what, cutLogged(cause.Error()))
-}
-
-// maxLoggedCauseBytes is how much of a failure's cause logResponseFailure writes. A cause can quote the
-// response, such as a JSONPath filter printing a whole map, and one log line shouldn't hold megabytes.
-const maxLoggedCauseBytes = 2 << 10
-
-// cutLogged returns s cut to maxLoggedCauseBytes, saying how much was left out. It cuts at a rune
-// boundary, so the line stays valid UTF-8.
-func cutLogged(s string) string {
-	if len(s) <= maxLoggedCauseBytes {
-		return s
-	}
-	cut := maxLoggedCauseBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return fmt.Sprintf("%s... (%d more bytes left out)", s[:cut], len(s)-cut)
+		Warnf("%s (the UpToDate condition doesn't show the details, as they can quote the response): %s", what, util.CutLogged(cause.Error()))
 }
 
 // logFetchCompleted records, at debug level, what one successful fetch cost.
