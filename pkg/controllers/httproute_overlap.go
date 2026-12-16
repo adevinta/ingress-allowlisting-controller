@@ -124,9 +124,19 @@ func overlapNote(broad, narrow writers.AllowRule, gateway *gatewayApiv1.Gateway)
 	}
 }
 
+// listOrAll lists values, or says all when there are none. It lists at most maxOverlapValues and
+// counts the rest: a merged policy can hold thousands of paths, and the note goes into a log line
+// and an Event.
 func listOrAll(values []string, all string) string {
 	if len(values) == 0 {
 		return all
 	}
-	return strings.Join(values, ",")
+	shown := strings.Join(values[:min(len(values), maxOverlapValues)], ",")
+	if more := len(values) - maxOverlapValues; more > 0 {
+		shown += fmt.Sprintf(" and %d more", more)
+	}
+	return shown
 }
+
+// maxOverlapValues is how many hosts or paths one overlap note lists.
+const maxOverlapValues = 5
