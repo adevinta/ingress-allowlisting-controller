@@ -29,9 +29,12 @@ import (
 // The key is part of the merged policy's name (see MergedPolicyName), so it must be a valid
 // Kubernetes resource name (RFC 1123 subdomain): every '.'-separated part starts and ends with a
 // letter or digit, so "a..b" or "a-.b" are refused here rather than by the API server.
+//
+// The error quotes at most MaxQuotedAnnotation bytes of the key: it goes into a log line and an
+// Event on every reconcile, and an annotation can be 256 KiB.
 func ValidateMergeKey(key string) error {
 	if errs := validation.IsDNS1123Subdomain(key); len(errs) > 0 {
-		return fmt.Errorf("merge key %q is not a valid Kubernetes resource name: %s", key, strings.Join(errs, "; "))
+		return fmt.Errorf("merge key %q is not a valid Kubernetes resource name: %s", util.CutTo(key, MaxQuotedAnnotation), strings.Join(errs, "; "))
 	}
 	return nil
 }

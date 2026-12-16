@@ -27,3 +27,13 @@ func TestCutLogged(t *testing.T) {
 		assert.True(t, strings.HasPrefix(got, strings.Repeat("x", MaxLoggedBytes-1)+"... (200 more bytes left out)"))
 	})
 }
+
+func TestCutTo(t *testing.T) {
+	assert.Equal(t, "short", CutTo("short", 64))
+	assert.Equal(t, strings.Repeat("x", 64), CutTo(strings.Repeat("x", 64), 64))
+	assert.Equal(t, strings.Repeat("x", 64)+"... (936 more bytes left out)", CutTo(strings.Repeat("x", 1000), 64))
+	got := CutTo(strings.Repeat("x", 63)+"éé", 64)
+	assert.True(t, utf8.ValidString(got))
+	assert.Equal(t, strings.Repeat("x", 63)+"... (4 more bytes left out)", got)
+	assert.Equal(t, "... (3 more bytes left out)", CutTo("abc", 0))
+}

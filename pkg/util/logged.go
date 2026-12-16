@@ -9,13 +9,19 @@ import (
 // can quote a response, or an annotation value. One log line shouldn't hold megabytes.
 const MaxLoggedBytes = 2 << 10
 
-// CutLogged returns s cut to MaxLoggedBytes, saying how much was left out. It cuts at a rune
-// boundary, so the line stays valid UTF-8.
+// CutLogged returns s cut to MaxLoggedBytes, saying how much was left out (see CutTo).
 func CutLogged(s string) string {
-	if len(s) <= MaxLoggedBytes {
+	return CutTo(s, MaxLoggedBytes)
+}
+
+// CutTo returns s cut to n bytes, saying how much was left out. It cuts at a rune boundary, so the
+// text stays valid UTF-8. Use it for a value that goes into an Event too: an Event's text may be
+// at most 1 KiB, so n must leave room for the rest of it.
+func CutTo(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
-	cut := MaxLoggedBytes
+	cut := max(n, 0)
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}

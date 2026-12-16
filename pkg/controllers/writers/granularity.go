@@ -4,7 +4,13 @@ import (
 	"fmt"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
 )
+
+// MaxQuotedAnnotation is how much of an invalid annotation value a warning quotes. The warning goes
+// into a log line and an Event on every reconcile, and an annotation can be 256 KiB.
+const MaxQuotedAnnotation = 64
 
 // The values of the granularity annotation (GranularityAnnotation).
 const (
@@ -29,9 +35,6 @@ func RouteGranularity(route client.Object, prefix string) (granularity string, v
 	case value == GranularityHost:
 		return GranularityHost, true, ""
 	}
-	if len(value) > 64 {
-		value = value[:64] + "..."
-	}
 	return GranularityRule, false, fmt.Sprintf("granularity %q is not %q or %q: using %q, one policy per rule",
-		value, GranularityRule, GranularityHost, GranularityRule)
+		util.CutTo(value, MaxQuotedAnnotation), GranularityRule, GranularityHost, GranularityRule)
 }
