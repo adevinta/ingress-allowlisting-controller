@@ -3,7 +3,6 @@ package controllers
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,41 +120,6 @@ func TestRouteAllowedByParentRef(t *testing.T) {
 	})
 }
 
-// countingReader counts Get calls, to check that namespace labels come from the cache.
-type countingReader struct {
-	client.Reader
-	gets int
-}
-
-func (c *countingReader) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
-	c.gets++
-	return c.Reader.Get(ctx, key, obj, opts...)
-}
-
-func TestNamespaceLabelCache(t *testing.T) {
-	reader := &countingReader{Reader: fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(
-		testNamespace("team-a", map[string]string{"shared-gateway-access": "true"}),
-	).Build()}
-	cache := newNamespaceLabelCache(reader)
-	now := time.Now()
-	cache.now = func() time.Time { return now }
-
-	labels, expires, err := cache.get(context.Background(), "team-a")
-	require.NoError(t, err)
-	assert.Equal(t, "true", labels["shared-gateway-access"])
-	assert.Equal(t, now.Add(namespaceLabelsTTL), expires)
-
-	now = now.Add(namespaceLabelsTTL - time.Second)
-	_, _, err = cache.get(context.Background(), "team-a")
-	require.NoError(t, err)
-	assert.Equal(t, 1, reader.gets, "within the TTL the labels come from the cache")
-
-	now = now.Add(2 * time.Second)
-	_, _, err = cache.get(context.Background(), "team-a")
-	require.NoError(t, err)
-	assert.Equal(t, 2, reader.gets, "after the TTL the namespace is read again")
-}
-
 // TestReconcileHTTPRouteNotAllowedByGateway verifies that no AP is written for a route the
 // Gateway doesn't accept, and that an AP written while it was accepted is removed.
 func TestReconcileHTTPRouteNotAllowedByGateway(t *testing.T) {
@@ -207,51 +171,37 @@ func TestReconcileHTTPRouteSelector(t *testing.T) {
 	assert.Equal(t, "team-a", aps[0].Labels["ipam.adevinta.com/owner-namespace"])
 }
 
-// TestReconcileHTTPRouteSelectorRecheck verifies that a route a namespace selector refuses is
-// reconciled again when the namespace labels expire, so labelling its namespace later gives it its
-// policy without a change to the route. A route the selector accepts isn't requeued for it.
-func TestReconcileHTTPRouteSelectorRecheck(t *testing.T) {
+// TestReconcileHTTPRouteSelectorFollowsLabels verifies that a route follows the labels of its
+// namespace at once: removing the label removes its policy at the next reconcile, and adding it
+// back writes it again. The labels are not kept between reconciles.
+func TestReconcileHTTPRouteSelectorFollowsLabels(t *testing.T) {
 	ctx := context.Background()
 	gw := newTestGatewayWithListeners("shared", "infra", "istio", httpListener("http", gatewayApiv1.NamespacesFromSelector, sharedAccess))
-	refused := allowlistedRoute("app", "team-b", parentRef("shared", "infra"))
-	accepted := allowlistedRoute("app", "team-a", parentRef("shared", "infra"))
-	teamB := testNamespace("team-b", nil)
+	route := allowlistedRoute("app", "team-a", parentRef("shared", "infra"))
+	teamA := testNamespace("team-a", map[string]string{"shared-gateway-access": "true"})
 	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(
-		testNamespace("team-a", map[string]string{"shared-gateway-access": "true"}), teamB,
-		localnet("team-a", "10.0.0.0/8"), localnet("team-b", "192.0.2.0/24"),
-		refused, accepted, gw, newIstioGatewayClass("istio"),
+		teamA, localnet("team-a", "10.0.0.0/8"), route, gw, newIstioGatewayClass("istio"),
 	).Build()
 	r := newHTTPRouteReconciler(t, k8sClient, extendedScheme)
-	now := time.Now()
-	r.namespaceLabels().now = func() time.Time { return now }
+	req := reconcile.Request{NamespacedName: client.ObjectKeyFromObject(route)}
 
-	result, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(refused)})
+	result, err := r.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.Equal(t, namespaceLabelsTTL, result.RequeueAfter, "requeued when the labels it was refused with expire")
-	assert.Empty(t, listAPs(t, k8sClient, "infra"))
+	assert.Zero(t, result.RequeueAfter, "no requeue: a label change enqueues the route")
+	require.Len(t, listAPs(t, k8sClient, "infra"), 1)
 
-	result, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(accepted)})
+	teamA.Labels = nil
+	require.NoError(t, k8sClient.Update(ctx, teamA))
+	_, err = r.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.Zero(t, result.RequeueAfter, "an accepted route isn't requeued")
+	assert.Empty(t, listAPs(t, k8sClient, "infra"), "the label removed: the policy goes at once")
 
-	// The namespace gets the label. Within the TTL the cached labels still refuse it.
-	teamB.Labels = map[string]string{"shared-gateway-access": "true"}
-	require.NoError(t, k8sClient.Update(ctx, teamB))
-	now = now.Add(namespaceLabelsTTL / 2)
-	result, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(refused)})
+	require.NoError(t, k8sClient.Get(ctx, client.ObjectKeyFromObject(teamA), teamA))
+	teamA.Labels = map[string]string{"shared-gateway-access": "true"}
+	require.NoError(t, k8sClient.Update(ctx, teamA))
+	_, err = r.Reconcile(ctx, req)
 	require.NoError(t, err)
-	assert.Equal(t, namespaceLabelsTTL/2, result.RequeueAfter, "the rest of the TTL")
-
-	// The requeue, once the labels expired: the route is attached and gets its policy.
-	now = now.Add(namespaceLabelsTTL / 2)
-	result, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(refused)})
-	require.NoError(t, err)
-	assert.Zero(t, result.RequeueAfter)
-	owners := []string{}
-	for _, ap := range listAPs(t, k8sClient, "infra") {
-		owners = append(owners, ap.Labels["ipam.adevinta.com/owner-namespace"])
-	}
-	assert.ElementsMatch(t, []string{"team-a", "team-b"}, owners)
+	assert.Len(t, listAPs(t, k8sClient, "infra"), 1, "the label back: the policy is written again")
 }
 
 // TestReconcileHTTPRouteRefusedOnOneOfTwoGateways verifies that a route accepted by one Gateway

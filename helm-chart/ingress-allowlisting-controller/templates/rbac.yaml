@@ -55,10 +55,11 @@ rules:
 - apiGroups: ["gateway.networking.k8s.io"]
   resources: ["gateways", "gatewayclasses"]
   verbs: ["list", "get", "watch"]
-# Namespace labels for the Gateways' allowedRoutes namespace selectors (read on demand, no watch).
+# Namespace labels for the Gateways' allowedRoutes namespace selectors (metadata only, watched so
+# a label change reconciles the routes it can change).
 - apiGroups: [""]
   resources: ["namespaces"]
-  verbs: ["get"]
+  verbs: ["get", "list", "watch"]
 - apiGroups: ["security.istio.io"]
   resources: ["authorizationpolicies"]
   verbs: ["list", "get", "watch", "create", "update", "delete"]

@@ -396,11 +396,9 @@ func requiredPermissions(f rbacFeatures, l4Writers writers.L4WriterRegistry, l7W
 		}
 	}
 	if f.httpRoute {
+		// Namespaces: their labels, for the Gateways' allowedRoutes namespace selectors (metadata only).
 		perms = append(perms, watched("gateway.networking.k8s.io", "httproutes", "gateways", "gatewayclasses")...)
-		perms = append(perms,
-			// Namespace labels for the Gateways' allowedRoutes namespace selectors (no watch).
-			writers.Permission{Group: "", Resource: "namespaces", Verb: "get"},
-		)
+		perms = append(perms, watched("", "namespaces")...)
 		for _, w := range l7Writers {
 			if pp, ok := w.(writers.PermissionProvider); ok {
 				perms = append(perms, pp.RequiredPermissions()...)

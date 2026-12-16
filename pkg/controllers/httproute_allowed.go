@@ -4,8 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -16,96 +14,18 @@ import (
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/internal"
 )
 
-// namespaceLabelsTTL is how long the labels of a namespace are reused for allowedRoutes
-// namespace selectors. Removing a label takes effect at the next reconcile of the route after it.
-// A route a selector refuses is reconciled again when the labels it was refused with expire (see
-// labelRecheck), so adding the label takes effect within this time, without a watch on namespaces.
-const namespaceLabelsTTL = 10 * time.Minute
-
-// namespaceLabelCache keeps namespace labels for allowedRoutes selectors. It reads through an
-// uncached reader on a miss, so it never starts a Namespace informer (no list/watch).
-type namespaceLabelCache struct {
-	reader  client.Reader
-	ttl     time.Duration
-	now     func() time.Time
-	mu      sync.Mutex
-	entries map[string]namespaceLabelEntry
-}
-
-type namespaceLabelEntry struct {
-	labels  labels.Set
-	expires time.Time
-}
-
-func newNamespaceLabelCache(reader client.Reader) *namespaceLabelCache {
-	return &namespaceLabelCache{reader: reader, ttl: namespaceLabelsTTL, now: time.Now, entries: map[string]namespaceLabelEntry{}}
-}
-
-// get returns the labels of namespace, and when they expire.
-func (c *namespaceLabelCache) get(ctx context.Context, namespace string) (labels.Set, time.Time, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if e, ok := c.entries[namespace]; ok && c.now().Before(e.expires) {
-		return e.labels, e.expires, nil
-	}
-	// Metadata only: labels are all we need.
+// namespaceLabels returns the labels of namespace for allowedRoutes namespace selectors. It reads
+// the cache of Namespace metadata, which the HTTPRoute controller watches: a label change
+// reconciles the routes it can change (see namespaceRouteEnqueuer). A namespace not in the cache
+// is an error, so the route is retried: the cache may not have it yet, and a new namespace
+// enqueues nothing.
+func (r *HTTPRouteAllowlistingReconciler) namespaceLabels(ctx context.Context, namespace string) (labels.Set, error) {
 	ns := &metav1.PartialObjectMetadata{}
 	ns.SetGroupVersionKind(corev1.SchemeGroupVersion.WithKind("Namespace"))
-	if err := c.reader.Get(ctx, client.ObjectKey{Name: namespace}, ns); err != nil {
-		return nil, time.Time{}, err
+	if err := r.Get(ctx, client.ObjectKey{Name: namespace}, ns); err != nil {
+		return nil, err
 	}
-	set := labels.Set(ns.GetLabels())
-	expires := c.now().Add(c.ttl)
-	c.entries[namespace] = namespaceLabelEntry{labels: set, expires: expires}
-	return set, expires, nil
-}
-
-// labelRecheck is when a reconcile of a route should run again because a namespace selector
-// refused a route with cached labels: nothing watches namespaces, so without it a route whose
-// namespace gets the label later would have no allowlist until it changes, or the resync hours
-// later. On Traefik the Gateway routes it at once, open to every client meanwhile. It is kept in
-// the context of one reconcile, so concurrent reconciles don't share it.
-type labelRecheck struct {
-	mu sync.Mutex
-	at time.Time
-}
-
-type labelRecheckKey struct{}
-
-// withLabelRecheck returns a context in which refusals by a namespace selector are noted.
-func withLabelRecheck(ctx context.Context) (context.Context, *labelRecheck) {
-	recheck := &labelRecheck{}
-	return context.WithValue(ctx, labelRecheckKey{}, recheck), recheck
-}
-
-// noteLabelRecheck asks for the reconcile in ctx to run again at, or earlier.
-func noteLabelRecheck(ctx context.Context, at time.Time) {
-	recheck, ok := ctx.Value(labelRecheckKey{}).(*labelRecheck)
-	if !ok {
-		return
-	}
-	recheck.mu.Lock()
-	defer recheck.mu.Unlock()
-	if recheck.at.IsZero() || at.Before(recheck.at) {
-		recheck.at = at
-	}
-}
-
-// after is how long until the recheck, 0 for none. It is at least a second, so an entry that
-// expires right now doesn't requeue at once.
-func (r *labelRecheck) after(now time.Time) time.Duration {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.at.IsZero() {
-		return 0
-	}
-	return max(r.at.Sub(now), time.Second)
-}
-
-// namespaceLabels returns the reconciler's namespace label cache, created on first use.
-func (r *HTTPRouteAllowlistingReconciler) namespaceLabels() *namespaceLabelCache {
-	r.nsLabelsOnce.Do(func() { r.nsLabels = newNamespaceLabelCache(r.APIReader) })
-	return r.nsLabels
+	return labels.Set(ns.GetLabels()), nil
 }
 
 // routeHostnamesOnParentRef returns the route's hostnames the Gateway routes for it through this
@@ -260,12 +180,11 @@ func (r *HTTPRouteAllowlistingReconciler) listenerAllowsNamespace(ctx context.Co
 		if err != nil {
 			return false, nil // an invalid selector accepts nothing
 		}
-		nsLabels, expires, err := r.namespaceLabels().get(ctx, routeNS)
+		nsLabels, err := r.namespaceLabels(ctx, routeNS)
 		if err != nil {
 			return false, err
 		}
 		if !sel.Matches(nsLabels) {
-			noteLabelRecheck(ctx, expires)
 			return false, nil
 		}
 		return true, nil

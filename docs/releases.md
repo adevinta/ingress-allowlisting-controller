@@ -48,6 +48,12 @@ Find the labelled ones with
 `kubectl get authorizationpolicies,middlewares -A -l 'app.kubernetes.io/managed-by=ingress-allowlisting-controller,!<prefix>/owner-kind'`;
 a Gateway policy without labels is named after its Gateway and has it as owner.
 
+**The controller watches namespaces** from the release after v0.6.2, with HTTPRoute support
+enabled. It needs `list` and `watch` on `namespaces` (before, `get`): the chart's ClusterRole has
+them; with your own RBAC, add them, or the controller stops at startup (`RBAC preflight failed`). The watch holds
+namespace metadata only. A namespace label change, or a Gateway spec change, now reconciles the
+routes it affects at once (before, a removed label took effect only at the route's next change).
+
 **Remote sources are https only** from the release after v0.4.10. A CIDRs or ClusterCIDRs object
 with an `http://` uri fails its fetch (it keeps its last list, and the `UpToDate` condition says
 why), and an `http://` entry in `--cidr-source-allowlist` stops the controller at startup. A bare

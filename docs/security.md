@@ -530,12 +530,11 @@ only be referenced from its own namespace.
   a private address is then reached through the proxy. The origin allowlist is still checked
   against the URL. See
   [CIDRs — Restricting where sources can be fetched from](cidrs.md#restricting-where-sources-can-be-fetched-from).
-- **Namespace labels are read with a delay.** For a listener with `allowedRoutes.namespaces:
-  Selector`, the controller reads the route namespace's labels without a watch and keeps them for
-  10 minutes. A label change reaches the allowlists at the route's first reconcile once the kept
-  labels have expired: up to 10 minutes later, or later still if nothing reconciles the route
-  meanwhile. Until then, a namespace that lost the label keeps its routes' allowlists on that
-  Gateway, although the Gateway stops routing for them at once. See
+- **Namespace labels and Gateway changes are followed at once.** For a listener with
+  `allowedRoutes.namespaces: Selector`, the controller watches namespaces (metadata only): a
+  label change reconciles the routes it can change, so a namespace that lost the label loses its
+  routes' allowlists on that Gateway. A change to a Gateway's spec reconciles the routes that name
+  it. See
   [HTTPRoute → Istio AuthorizationPolicy](gateway-api.md#httproute--istio-authorizationpolicy-l7).
 - **Only `spec.cidrs` is checked when the object is written, and only its form.** The CRD refuses
   an entry that isn't a CIDR or an IP address (`10.0.0`, `192.0.2.0/33`, `::ffff:10.0.0.1`), so
