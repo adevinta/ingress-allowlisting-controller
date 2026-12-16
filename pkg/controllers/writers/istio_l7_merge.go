@@ -230,6 +230,14 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 		rules = append(rules, rule)
 	}
 
+	total := 0
+	for _, cg := range byCIDR {
+		total += len(cg.cidrs)
+	}
+	if err := w.checkMergedSize(ctx, gateway, siblings, mergeKey, total); err != nil {
+		return err
+	}
+
 	// Every sibling writes this same policy, one reconcile after another, when a change enqueues them
 	// all (e.g. a ClusterCIDRs they name). The cache can still have the version the previous sibling
 	// just replaced: the update then conflicts (409), or a create finds it already there. Retrying
@@ -373,4 +381,22 @@ func mergeTosByPaths(tos []*istioApiSecurityV1.Rule_To) []*istioApiSecurityV1.Ru
 		merged = append(merged, &istioApiSecurityV1.Rule_To{Operation: op})
 	}
 	return merged
+}
+
+// checkMergedSize refuses a merged policy with more CIDRs in all (total, counted over its rules) than one allowlist may have
+// (resolvers.MaxAllowlistCIDRs): members with large, different lists can together pass what the
+// API server stores in one object (about 1.5 MiB), and every write of the policy would then fail on
+// each retry. It returns resolvers.ErrAllowlistTooLarge, so the policy keeps its last state, for
+// every member of the group, and the caller doesn't retry. Each member gets a Warning Event.
+func (w *IstioL7Writer) checkMergedSize(ctx context.Context, gateway *gatewayApiv1.Gateway, siblings []*gatewayApiv1.HTTPRoute, mergeKey string, total int) error {
+	if total <= resolvers.MaxAllowlistCIDRs {
+		return nil
+	}
+	msg := fmt.Sprintf("allowlist not applied: merge group %q on gateway %s/%s has %d CIDRs in all, more than %d: its AuthorizationPolicy keeps its last state for every route of the group, until the group's allowlists are smaller",
+		mergeKey, gateway.Namespace, gateway.Name, total, resolvers.MaxAllowlistCIDRs)
+	log.DefaultLogger.WithContext(ctx).Warn(msg)
+	for _, sibling := range siblings {
+		w.cidrResolver.WarningEvent(sibling, resolvers.AllowlistTooLargeReason, "WritePolicy", msg)
+	}
+	return fmt.Errorf("%w: merge group %q has %d CIDRs in all", resolvers.ErrAllowlistTooLarge, mergeKey, total)
 }

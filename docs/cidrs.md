@@ -47,7 +47,9 @@ Over either, the object is left as it is and keeps its last allowlist, which is 
 An object that has **no allowlist from the controller yet** (for example a new one, over a limit
 from the start) gets the deny-all address `127.0.0.2/32` instead, as for a name that doesn't
 exist, so it isn't left open. A merged policy always keeps its last state: denying everything
-there would cut off the other routes of the group. Either way, the object gets a Warning Event
+there would cut off the other routes of the group. A merged policy also keeps its last state
+when its members together have more than 50,000 CIDRs (see
+[Merge mode](gateway-api.md#merge-mode)). Either way, the object gets a Warning Event
 `AllowlistTooLarge` that names the limit, and the controller logs a warning. Without these limits, one annotation naming a large group a few thousand times needed
 gigabytes, and could OOM-kill the controller. Both are constants, not flags.
 
