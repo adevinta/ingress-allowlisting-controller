@@ -318,6 +318,9 @@ network and no API calls.
   run out. That matters on cgroup v2, where an out-of-memory kill stops every process of the
   container, the controller too, and the same object would then kill it again at every start.
   With the budget and the hard limit, the child stays at its budget plus 30–45 MiB of its own.
+  The image is built without cgo. A binary built with cgo (as `go test` is on Linux with a C
+  compiler) starts threads through the C library, whose stacks (`RLIMIT_STACK`, usually 8 MiB
+  each) count towards the limit, so there the limit leaves room for 8 of them.
   The condition says `…needs too much memory: more than N MiB of memory to process…`.
 - **One at a time.** Responses are still processed one at a time, so a source can make the others
   wait at most the processing time. A source that keeps failing is

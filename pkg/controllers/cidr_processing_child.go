@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -58,6 +59,9 @@ const (
 	// memoryWatchInterval is how often the child looks at its memory. Even a fast allocation
 	// (3 GB/s) gets only some tens of MiB past the budget before it is seen.
 	memoryWatchInterval = 10 * time.Millisecond
+
+	// childMaxProcs is the child's GOMAXPROCS (see RunProcessingChild).
+	childMaxProcs = 2
 
 	// maxChildStderrBytes is how much of the child's stderr is kept for the log: a crash prints a
 	// Go stack, which is enough to see where.
@@ -187,6 +191,9 @@ func RunProcessingChild(stdin io.Reader, stdout io.Writer) int {
 	}
 	stop := watchMemory(req.MemoryBudget, func() { os.Exit(childExitMemory) })
 	defer stop()
+	// One goroutine processes the response. Fewer Ps start fewer threads, which bounds the room the
+	// hard limit leaves for their stacks in a cgo build (threadStackRoom).
+	runtime.GOMAXPROCS(childMaxProcs)
 	limitChildData(req.MemoryBudget)
 
 	if err := json.NewEncoder(stdout).Encode(processInChild(in, req)); err != nil {

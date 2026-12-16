@@ -40,8 +40,10 @@ func TestChildDataLimitHelper(t *testing.T) {
 		t.Skip("only run by TestChildDataLimit")
 	}
 	limitChildData(32 << 20)
-	keep := make([][]byte, 0, 64)
-	for range 64 { // 256 MiB
+	// 1 GiB: past the limit in both builds, also with the room for thread stacks of a cgo build
+	// (threadStackRoom, at most 256 MiB).
+	keep := make([][]byte, 0, 256)
+	for range 256 {
 		b := make([]byte, 4<<20)
 		for i := range b {
 			b[i] = 1
@@ -65,4 +67,15 @@ func TestChildDataLimit(t *testing.T) {
 	assert.Equal(t, childExitRuntime, exitErr.ExitCode())
 	assert.True(t, childOutOfMemory(stderr.String()), "stderr: %.300s", stderr.String())
 	assert.NotContains(t, string(out), "allocated")
+}
+
+// TestThreadStackRoom verifies the room the hard limit leaves for thread stacks: none without
+// cgo, where Go takes them from its heap; with cgo, one stack of RLIMIT_STACK for each thread the
+// child may still start.
+func TestThreadStackRoom(t *testing.T) {
+	assert.Zero(t, threadStackRoom(false, 8<<20), "without cgo")
+	assert.Equal(t, uint64(childMaxNewThreads*8<<20), threadStackRoom(true, 8<<20), "with cgo, 8 MiB stacks")
+	assert.Equal(t, uint64(childMaxNewThreads*unlimitedStackBytes), threadStackRoom(true, rlimInfinity), "an unlimited stack")
+	assert.Equal(t, uint64(childMaxNewThreads*unlimitedStackBytes), threadStackRoom(true, 0), "a stack that can't be read")
+	t.Logf("this build: cgo=%v, RLIMIT_STACK=%d, room=%d MiB", builtWithCgo, stackRlimit(), threadStackRoom(builtWithCgo, stackRlimit())>>20)
 }
