@@ -34,7 +34,9 @@ rules:
 - apiGroups: ["events.k8s.io"]
   resources: ["events"]
   verbs: ["create", "patch"]
-{{- if .Values.httpHeadersEnabled }}
+{{- if and .Values.httpHeadersEnabled .Values.namespacedCIDRsHeadersEnabled }}
+# headersFrom of namespaced CIDRs objects: Secrets and ConfigMaps in every namespace. Without
+# namespacedCIDRsHeadersEnabled only the Role in headersfrom.yaml, in one namespace.
 - apiGroups: [""]
   resources: ["secrets", "configmaps"]
   verbs: ["get", "watch", "list"]

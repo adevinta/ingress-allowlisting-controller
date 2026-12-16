@@ -338,7 +338,7 @@ func TestCIDRsReconcileFromHTTP(t *testing.T) {
 	}
 	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cidrs, secret).WithStatusSubresource(cidrs).Build()
 	reconciler := &CIDRReconciler{
-		SourceOptions:      CIDRSourceOptions{AllowPrivateDestinations: true}, // tests fetch from 127.0.0.1
+		SourceOptions:      CIDRSourceOptions{AllowPrivateDestinations: true, NamespacedHeadersEnabled: true}, // tests fetch from 127.0.0.1
 		CIDRs:              &ipamv1alpha1.CIDRs{},
 		CIDRsList:          &ipamv1alpha1.CIDRsList{},
 		Client:             fakeClient,
@@ -920,7 +920,7 @@ func TestUpdateClientHeaders(t *testing.T) {
 	}
 	fakeClient := fake.NewClientBuilder().WithObjects(cm, secret).Build()
 	reconciler := &CIDRReconciler{
-		SourceOptions: CIDRSourceOptions{AllowPrivateDestinations: true}, // tests fetch from 127.0.0.1
+		SourceOptions: CIDRSourceOptions{AllowPrivateDestinations: true, NamespacedHeadersEnabled: true}, // tests fetch from 127.0.0.1
 		Client:        fakeClient,
 	}
 
@@ -1172,7 +1172,7 @@ func TestObjectRefToCIDRsMapper(t *testing.T) {
 			withConfigMapRef(ipamv1alpha1.ObjectRef{Name: "my-configmap"}).
 			build()
 		k8sClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cidrs).Build()
-		mapper := newObjectRefToCIDRsFuncMap(k8sClient, &ipamv1alpha1.CIDRsList{}, configMapSource, (&CIDRReconciler{}).resolveNamespace)
+		mapper := newObjectRefToCIDRsFuncMap(k8sClient, &ipamv1alpha1.CIDRsList{}, configMapSource, (&CIDRReconciler{SourceOptions: CIDRSourceOptions{NamespacedHeadersEnabled: true}}).resolveNamespace)
 
 		requests := mapper(context.Background(), &v1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
 			Namespace: "configmap-namespace",
@@ -1193,7 +1193,7 @@ func testCaseObjectRefToCIDRsMapper(t *testing.T, cidrsList ipamv1alpha1.CIDRsGe
 		objects...,
 	).Build()
 
-	reconciler := &CIDRReconciler{SourceOptions: CIDRSourceOptions{ClusterHeadersNamespace: clusterHeadersNamespace}}
+	reconciler := &CIDRReconciler{SourceOptions: CIDRSourceOptions{ClusterHeadersNamespace: clusterHeadersNamespace, NamespacedHeadersEnabled: true}}
 	CIDRsSecretMapper := newObjectRefToCIDRsFuncMap(k8sClient, cidrsList, secretSource, reconciler.resolveNamespace)
 
 	expectedRequests := make([]reconcile.Request, len(expectedRequestKeys))
@@ -1454,7 +1454,7 @@ func TestHeaderValuesAreTrimmed(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "extra", Namespace: "mynamespace"},
 		Data:       map[string]string{"X-Client": "  ingress-allowlisting\r\n"},
 	}
-	reconciler := &CIDRReconciler{Client: fake.NewClientBuilder().WithObjects(secret, cm).Build()}
+	reconciler := &CIDRReconciler{Client: fake.NewClientBuilder().WithObjects(secret, cm).Build(), SourceOptions: CIDRSourceOptions{NamespacedHeadersEnabled: true}}
 	headers := http.Header{}
 
 	require.NoError(t, reconciler.updateClientHeaders(ctx, "mynamespace", headers, []ipamv1alpha1.HeadersFrom{

@@ -43,7 +43,7 @@ func TestUpdateClientHeadersKeys(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "feed-defaults", Namespace: ns},
 		Data:       map[string]string{"Authorization": "Bearer default-token"},
 	}
-	r := &CIDRReconciler{Client: fake.NewClientBuilder().WithObjects(sharedCredentials(ns), cm, defaults).Build()}
+	r := &CIDRReconciler{Client: fake.NewClientBuilder().WithObjects(sharedCredentials(ns), cm, defaults).Build(), SourceOptions: CIDRSourceOptions{NamespacedHeadersEnabled: true}}
 	secretRef := ipamv1alpha1.ObjectRef{Name: "shared-credentials"}
 
 	t.Run("only the listed keys", func(t *testing.T) {
@@ -111,7 +111,7 @@ func TestCIDRsFetchSendsOnlyTheListedKeys(t *testing.T) {
 	}
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cidrs, sharedCredentials(ns)).WithStatusSubresource(cidrs).Build()
 	r := &CIDRReconciler{
-		SourceOptions:      CIDRSourceOptions{AllowPrivateDestinations: true}, // the test server is on 127.0.0.1
+		SourceOptions:      CIDRSourceOptions{AllowPrivateDestinations: true, NamespacedHeadersEnabled: true}, // the test server is on 127.0.0.1
 		CIDRs:              &ipamv1alpha1.CIDRs{},
 		CIDRsList:          &ipamv1alpha1.CIDRsList{},
 		Client:             c,

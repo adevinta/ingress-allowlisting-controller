@@ -135,8 +135,12 @@ type CIDRSourceOptions struct {
 	AllowInsecureHTTP bool
 	// ClusterHeadersNamespace is the only namespace the headersFrom of a ClusterCIDRs may read
 	// Secrets and ConfigMaps from. Empty: a ClusterCIDRs can't use headersFrom. A CIDRs object
-	// always reads from its own namespace.
+	// reads from its own namespace, and only with NamespacedHeadersEnabled.
 	ClusterHeadersNamespace string
+	// NamespacedHeadersEnabled lets a namespaced CIDRs object use headersFrom, from its own
+	// namespace. Off (the zero value): only a ClusterCIDRs may, so the controller needs to read
+	// Secrets and ConfigMaps in ClusterHeadersNamespace only, not in every namespace.
+	NamespacedHeadersEnabled bool
 }
 
 // DefaultCIDRSourceOptions returns the defaults used when nothing is configured.
@@ -352,6 +356,7 @@ func (o CIDRSourceOptions) LogEffective() {
 		"allowPrivateDestinations": o.AllowPrivateDestinations,
 		"allowInsecureHTTP":        o.AllowInsecureHTTP,
 		"clusterHeadersNamespace":  o.ClusterHeadersNamespace,
+		"namespacedHeaders":        o.NamespacedHeadersEnabled,
 	}).Info("remote CIDR source guardrails")
 	o.warnIfPermissive()
 	warnIfNoMemoryLimit()

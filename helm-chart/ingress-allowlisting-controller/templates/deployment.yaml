@@ -87,6 +87,9 @@ spec:
 {{- if and .Values.httpHeadersEnabled .Values.clusterCIDRsHeadersNamespace }}
         - "--cluster-cidrs-headers-namespace={{ .Values.clusterCIDRsHeadersNamespace }}"
 {{- end }}
+{{- if and .Values.httpHeadersEnabled .Values.namespacedCIDRsHeadersEnabled }}
+        - "--namespaced-cidrs-headers-enabled"
+{{- end }}
 {{- with .Values.cidrSource }}
 {{- with .minMaskIPv4 }}
         - "--cidr-source-min-mask-ipv4={{ . | int }}"

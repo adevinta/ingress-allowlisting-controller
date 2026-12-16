@@ -476,7 +476,7 @@ func TestHeadersFromDroppedOnCrossOriginRedirect(t *testing.T) {
 		reconciler := &CIDRReconciler{
 			CIDRs: &ipamv1alpha1.CIDRs{}, CIDRsList: &ipamv1alpha1.CIDRsList{}, Client: fakeClient,
 			HTTPHeadersEnabled: true,
-			SourceOptions:      CIDRSourceOptions{AllowPrivateDestinations: true, Allowlist: allowlist},
+			SourceOptions:      CIDRSourceOptions{AllowPrivateDestinations: true, Allowlist: allowlist, NamespacedHeadersEnabled: true},
 		}
 		_, err = reconciler.Reconcile(ctx, reconcile.Request{NamespacedName: client.ObjectKeyFromObject(cidrs)})
 		require.NoError(t, err)

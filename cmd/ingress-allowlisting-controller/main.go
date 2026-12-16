@@ -89,7 +89,8 @@ func main() {
 	flagGroup("CIDRs / ClusterCIDRs", func() {
 		flag.BoolVar(&httpHeadersEnabled, "http-headers-enabled", false, "Enable reading Secrets and ConfigMaps as HTTP header sources for CIDR URL fetches. Disabling removes secret/configmap access entirely and skips reactive re-reconciliation on their changes.")
 		flag.StringVar(&secretLabelSelector, "secret-label-selector", "", "Label selector of the Secrets and ConfigMaps the controller caches and may read as HTTP header sources; others can't be read. Defaults to '<annotation-prefix>/cidr-header-source=true'. Only used with --http-headers-enabled.")
-		flag.StringVar(&cidrSource.ClusterHeadersNamespace, "cluster-cidrs-headers-namespace", "", "The only namespace the headersFrom of a ClusterCIDRs may read Secrets and ConfigMaps from. Defaults to the controller's own namespace when it runs in a cluster. A CIDRs object always reads from its own namespace.")
+		flag.StringVar(&cidrSource.ClusterHeadersNamespace, "cluster-cidrs-headers-namespace", "", "The only namespace the headersFrom of a ClusterCIDRs may read Secrets and ConfigMaps from. Defaults to the controller's own namespace when it runs in a cluster.")
+		flag.BoolVar(&cidrSource.NamespacedHeadersEnabled, "namespaced-cidrs-headers-enabled", false, "Let namespaced CIDRs objects use headersFrom, from their own namespace. It needs read access to Secrets and ConfigMaps in every namespace. Off: only ClusterCIDRs may use headersFrom, and the controller reads Secrets and ConfigMaps only in --cluster-cidrs-headers-namespace. Only used with --http-headers-enabled.")
 		flag.IntVar(&cidrSource.MinMaskIPv4, "cidr-source-min-mask-ipv4", cidrSource.MinMaskIPv4, "Widest IPv4 prefix (smallest mask length) accepted from a remote CIDR source. A fetch containing a wider prefix is rejected and the last-known-good allowlist is kept. Range 1-32.")
 		flag.IntVar(&cidrSource.MinMaskIPv6, "cidr-source-min-mask-ipv6", cidrSource.MinMaskIPv6, "Widest IPv6 prefix (smallest mask length) accepted from a remote CIDR source. A fetch containing a wider prefix is rejected and the last-known-good allowlist is kept. Range 1-128.")
 		flag.DurationVar(&cidrSource.FetchTimeout, "cidr-source-fetch-timeout", cidrSource.FetchTimeout, "Maximum time for fetching one remote CIDR source (connect, response headers and reading the body). Processing the response has its own limit, --cidr-source-processing-timeout.")
@@ -167,13 +168,14 @@ func main() {
 	// nil client is fine here — writers are only used to call RequiredPermissions(), not for K8s ops.
 	l4Writers, l7Writers := controllers.BuildWriterRegistries(nil, preflightMapper, "preflight", resolvers.CidrResolver{AnnotationPrefix: annotationPrefix})
 	features := rbacFeatures{
-		ingress:        ingressSupportEnabled,
-		gateway:        gatewaySupportEnabled,
-		networkPolicy:  networkPolicySupportEnabled,
-		service:        serviceSupportEnabled,
-		httpRoute:      httpRouteSupportEnabled,
-		httpHeaders:    httpHeadersEnabled,
-		leaderElection: enableLeaderElection,
+		ingress:          ingressSupportEnabled,
+		gateway:          gatewaySupportEnabled,
+		networkPolicy:    networkPolicySupportEnabled,
+		service:          serviceSupportEnabled,
+		httpRoute:        httpRouteSupportEnabled,
+		httpHeaders:      httpHeadersEnabled,
+		headersNamespace: headersNamespace(cidrSource),
+		leaderElection:   enableLeaderElection,
 		// Resolved like controller-runtime does for the lease, so the preflight checks the
 		// namespace the lease really lives in (the chart grants it with a namespaced Role).
 		leaderElectionNamespace: resolveLeaderElectionNamespace(enableLeaderElection, leaderElectionNamespace),
@@ -207,9 +209,9 @@ func main() {
 		if err != nil {
 			setupLog.Fatal(err, "invalid --secret-label-selector")
 		}
-		byObject[&corev1.Secret{}] = cache.ByObject{Label: selector}
-		byObject[&corev1.ConfigMap{}] = cache.ByObject{Label: selector}
-		setupLog.Infof("Secret/ConfigMap informer cache restricted to label selector: %s", secretLabelSelector)
+		byObject[&corev1.Secret{}] = headersCache(selector, cidrSource)
+		byObject[&corev1.ConfigMap{}] = headersCache(selector, cidrSource)
+		setupLog.Infof("Secret/ConfigMap informer cache restricted to label selector %s, namespace %q (empty: all)", secretLabelSelector, headersNamespace(cidrSource))
 	}
 	if len(byObject) > 0 {
 		mgrOptions.Cache = cache.Options{ByObject: byObject}
@@ -267,6 +269,31 @@ type rbacFeatures struct {
 	ingress, gateway, networkPolicy, service, httpRoute, httpHeaders, leaderElection bool
 	// leaderElectionNamespace is where the lease and the leader election Events are written.
 	leaderElectionNamespace string
+	// headersNamespace is the only namespace Secrets and ConfigMaps are read from for headersFrom.
+	// Empty: every namespace (--namespaced-cidrs-headers-enabled).
+	headersNamespace string
+}
+
+// headersNamespace returns the only namespace the controller reads Secrets and ConfigMaps from:
+// the ClusterCIDRs headers namespace, or "" (every namespace) when namespaced CIDRs may use
+// headersFrom too.
+func headersNamespace(o controllers.CIDRSourceOptions) string {
+	if o.NamespacedHeadersEnabled {
+		return ""
+	}
+	return o.ClusterHeadersNamespace
+}
+
+// headersCache restricts the cache of Secrets or ConfigMaps to the labelled ones, and to the
+// headers namespace when only ClusterCIDRs may use headersFrom. A headers namespace is only
+// missing outside a cluster without --cluster-cidrs-headers-namespace: no object can use
+// headersFrom then, and the cache isn't restricted by namespace.
+func headersCache(selector labels.Selector, o controllers.CIDRSourceOptions) cache.ByObject {
+	byObject := cache.ByObject{Label: selector}
+	if !o.NamespacedHeadersEnabled && o.ClusterHeadersNamespace != "" {
+		byObject.Namespaces = map[string]cache.Config{o.ClusterHeadersNamespace: {}}
+	}
+	return byObject
 }
 
 // validateHTTPHeaders refuses --http-headers-enabled without an origin allowlist: header values
@@ -372,7 +399,11 @@ func requiredPermissions(f rbacFeatures, l4Writers writers.L4WriterRegistry, l7W
 	// Events for missing CIDRs objects, written by the resolver's event recorder (no reads).
 	perms = append(perms, writers.Permissions("events.k8s.io", "events", "create", "patch")...)
 	if f.httpHeaders {
-		perms = append(perms, watched("", "secrets", "configmaps")...)
+		// In the headers namespace only, unless namespaced CIDRs may use headersFrom too.
+		for _, p := range watched("", "secrets", "configmaps") {
+			p.Namespace = f.headersNamespace
+			perms = append(perms, p)
+		}
 	}
 	if f.leaderElection {
 		// The lease, and the Events leader election records with the core Events API, live in one
