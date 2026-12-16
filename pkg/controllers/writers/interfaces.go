@@ -86,6 +86,13 @@ type MergeableL7PolicyWriter interface {
 	ServesGateway(obj client.Object, gateway *gatewayApiv1.Gateway) bool
 }
 
+// CIDRsPerRuleWriter is an optional interface for L7 writers that write one policy per HTTPRoute
+// rule, each with the route's whole CIDR list (Istio). The controller limits rules × CIDRs for
+// them, so that one route can't put many copies of a large list into the cluster and the cache.
+type CIDRsPerRuleWriter interface {
+	CopiesCIDRsPerRule()
+}
+
 // PathTranslator is an optional interface a writer can implement to control how HTTPRoute path
 // matches are translated into the enforcement-layer path strings passed to Apply.
 // Writers that don't implement this receive raw path values from match.Path.Value.
