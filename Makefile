@@ -19,6 +19,12 @@ all: manager
 test: generate fmt vet manifests
 	go test ./... -coverprofile cover.out
 
+# Run the tests built without cgo, as the image is (see the Dockerfile). go test uses cgo on Linux
+# when a C compiler is installed, and some behaviour differs, such as how the processing child
+# fails at its memory limit. The CI runs both.
+citest:
+	CGO_ENABLED=0 go test ./...
+
 # Build manager binary
 manager: generate fmt vet
 	go build -o bin/manager ./cmd/ingress-allowlisting-controller
@@ -117,4 +123,4 @@ functional-clean:
 controller-gen:
 	go install sigs.k8s.io/controller-tools/cmd/controller-gen@v0.16.4
 
-.PHONY: all test manager run install uninstall manifests verify-manifests fmt vet lint vulncheck generate docker-build docker-push controller-gen functional functional-restart functional-apply-delay functional-clean
+.PHONY: all test citest manager run install uninstall manifests verify-manifests fmt vet lint vulncheck generate docker-build docker-push controller-gen functional functional-restart functional-apply-delay functional-clean

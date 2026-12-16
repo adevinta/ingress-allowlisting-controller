@@ -13,11 +13,13 @@ import (
 // Go code isn't.
 func TestChildOutOfMemory(t *testing.T) {
 	for stderr, want := range map[string]bool{
-		"fatal error: runtime: out of memory\n\nruntime stack:":                   true,
-		"fatal error: runtime: cannot allocate memory\n\nruntime stack:":          true,
-		"fatal error: out of memory allocating heap arena metadata\n":             true,
-		"SIGSEGV: segmentation violation\nPC=0x42268 m=0 sigcode=1 addr=0x0\n":    true,
-		"panic: runtime error: invalid memory address or nil pointer dereference": false,
+		"fatal error: runtime: out of memory\n\nruntime stack:":                                  true,
+		"fatal error: runtime: cannot allocate memory\n\nruntime stack:":                         true,
+		"fatal error: out of memory allocating heap arena metadata\n":                            true,
+		"SIGSEGV: segmentation violation\nPC=0x42268 m=0 sigcode=1 addr=0x0\n":                   true,
+		"runtime/cgo: pthread_create failed: Resource temporarily unavailable\nSIGABRT: abort\n": true,
+		"runtime: failed to create new OS thread (have 7 already; errno=11)\n":                   true,
+		"panic: runtime error: invalid memory address or nil pointer dereference":                false,
 		"panic: boom": false,
 		"":            false,
 	} {
