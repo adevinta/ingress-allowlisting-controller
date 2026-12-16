@@ -280,9 +280,16 @@ func watchMemory(budget uint64, exceeded func()) (stop func()) {
 // then crashes with a SIGSEGV of its own where a mapping it needed was refused. That one starts
 // with "SIGSEGV: segmentation violation"; a nil pointer in Go code is a panic instead
 // ("panic: runtime error: ..."), and still counts as a crash.
+//
+// The limit also counts the stacks of new threads: a thread the runtime can't start is the same
+// limit. Built with cgo, which go test is on Linux with a C compiler, the C library starts them
+// and the runtime aborts with "runtime/cgo: pthread_create failed"; without cgo, as the image is
+// built, with "failed to create new OS thread".
 func childOutOfMemory(stderr string) bool {
 	return strings.Contains(stderr, "out of memory") ||
 		strings.Contains(stderr, "cannot allocate memory") ||
+		strings.Contains(stderr, "pthread_create failed") ||
+		strings.Contains(stderr, "failed to create new OS thread") ||
 		strings.HasPrefix(stderr, "SIGSEGV: segmentation violation")
 }
 

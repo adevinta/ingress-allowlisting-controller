@@ -71,3 +71,8 @@ jobs:
         RUN_INTEGRATION_TESTS: true
       run: |
         go test -v ./...
+
+    # The same tests built without cgo, as the image is (make citest). The integration tests,
+    # which build the image, already ran above.
+    - name: run go tests without cgo
+      run: make citest
