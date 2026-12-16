@@ -202,8 +202,9 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			invokedWriters[controllerName] = struct{}{}
 			err := r.reconcileMergedGateway(ctx, &httproute, gateway, mw, mergeKey)
 			if errors.Is(err, resolvers.ErrAllowlistTooLarge) {
-				// A sibling's allowlist is too large: logged, with an Event on that sibling, by the
-				// resolver. The merged policy keeps its last CIDRs until that sibling is fixed.
+				// A sibling's allowlist is too large (logged, with an Event on that sibling, by the
+				// resolver), or the whole group's (an Event on every member, by the writer). The
+				// merged policy keeps its last CIDRs until it is fixed; a retry can't fix it.
 				return ctrl.Result{}, nil
 			}
 			if errors.Is(err, writers.ErrPolicyNotManaged) {

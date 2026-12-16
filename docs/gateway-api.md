@@ -322,6 +322,23 @@ joins a merge group, its own APs are deleted once the merged AP is written. If t
 can't be written (an AP with that name exists and isn't the controller's, see the
 `AllowlistPolicyConflict` Event), the route keeps its own APs.
 
+**A merge group is one AP, so it changes as a whole.** When it can't be rebuilt, it keeps its last
+state for every member of the group, and the changes of the other members wait too, revocations
+included: a CIDR removed from one member's allowlist stays allowed until the AP is written again.
+That happens when:
+
+- a member's allowlist is too large (over 64 names or 50,000 CIDRs, see
+  [Allowlist limits](cidrs.md)): an `AllowlistTooLarge` Warning Event on that member;
+- the members together have more than 50,000 CIDRs in the AP (members with the same CIDR set
+  count once): an `AllowlistTooLarge` Warning Event on every member. Above that, the AP could be
+  larger than what the API server stores in one object (about 1.5 MiB), and every write would
+  fail;
+- a member's CIDRs can't be read, or the AP can't be written: the reconcile is retried.
+
+Fix the member or the group, and the next reconcile writes the AP. Any namespace whose routes the
+Gateway accepts can join a group by using its key (see the warning below), so it can also hold the
+group in this state.
+
 The Gateway is part of the merged AP's name, so the same key on two Gateways of a namespace gives
 two merged APs, one per Gateway. So does the same key used by two controller instances with
 different `--annotation-prefix` (the prefix is part of the hash). Each lives as long as routes of
