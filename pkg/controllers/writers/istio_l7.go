@@ -61,6 +61,10 @@ func (w *IstioL7Writer) policyTarget(routeNS, route, gwNS, gw string, paths []st
 	return policyTarget{namespace: gwNS, name: CrossNamespacePolicyName(w.annotationPrefix, routeNS, gw, route, paths)}
 }
 
+// CopiesCIDRsPerRule implements CIDRsPerRuleWriter: Apply writes one AuthorizationPolicy per
+// HTTPRoute rule, each with the route's CIDRs.
+func (w *IstioL7Writer) CopiesCIDRsPerRule() {}
+
 // RequiredPermissions returns the RBAC permissions needed by this writer.
 func (w *IstioL7Writer) RequiredPermissions() []Permission {
 	// list/watch: the policies are watched (Owns) and read through the cache.

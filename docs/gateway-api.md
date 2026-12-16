@@ -221,6 +221,13 @@ narrower one, and the route gets a Warning Event `InvalidGranularity` that says 
 granularity "Host" is not "rule" or "host": using "rule", one policy per rule
 ```
 
+**Each AP of a route holds the route's whole CIDR list**, so a route with many rules stores the
+list many times. On Istio, rules × CIDRs is limited to 50,000 per route and Gateway, what one
+allowlist may have (see [Allowlist limits](cidrs.md)). Over it, the route keeps its last APs with
+an `AllowlistTooLarge` Warning Event, or, when it has none yet, gets the deny-all address
+`127.0.0.2/32` until it has fewer rules or CIDRs. `granularity: host` writes one AP, so only the
+allowlist limit applies. Real routes are far below it: a few rules and a few hundred CIDRs.
+
 ### Path matches
 
 With `granularity: rule`, each rule's path matches become the paths of its AP:

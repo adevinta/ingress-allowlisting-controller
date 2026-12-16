@@ -16,6 +16,7 @@ import (
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
 )
 
 // overlapRoute is an HTTPRoute on gateway ns/gw for host shop.example.com, with one PathPrefix
@@ -137,11 +138,12 @@ func TestReconcileHTTPRouteNoOverlapWarning(t *testing.T) {
 }
 
 // TestReconcileHTTPRouteOverlapCheckIsCheap verifies the scanner's case: a route with 16 rules for
-// PathPrefix / (told apart by headers) and 10,000 inline CIDRs, the CRD maximum. Comparing every
-// pair of its rules CIDR by CIDR took minutes per reconcile, with the single HTTPRoute worker
-// held. The same rules are compared once, and the same CIDRs open nothing more.
+// PathPrefix / (told apart by headers) and many CIDRs. Comparing every pair of its rules CIDR by
+// CIDR took minutes per reconcile, with the single HTTPRoute worker held. The same rules are
+// compared once, and the same CIDRs open nothing more. The scanner used 10,000 CIDRs; 16 rules ×
+// 3,125 is the most a route may now have (resolvers.MaxAllowlistCIDRs, see limitCIDRsPerRule).
 func TestReconcileHTTPRouteOverlapCheckIsCheap(t *testing.T) {
-	cidrs := make([]string, 10_000)
+	cidrs := make([]string, resolvers.MaxAllowlistCIDRs/16)
 	for i := range cidrs {
 		cidrs[i] = fmt.Sprintf("10.%d.%d.%d/32", i>>16&0xff, i>>8&0xff, i&0xff)
 	}

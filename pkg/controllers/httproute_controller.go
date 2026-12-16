@@ -61,6 +61,33 @@ func (r *HTTPRouteAllowlistingReconciler) managedByValue() string {
 	return managedByLabel(r.Prefix)
 }
 
+// limitCIDRsPerRule bounds what a writer that copies the route's CIDRs into one policy per rule
+// (writers.CIDRsPerRuleWriter) writes for one Gateway: rules × CIDRs at most
+// resolvers.MaxAllowlistCIDRs, what one allowlist may have. Otherwise 16 rules with a large list
+// put 16 copies of it into the cluster and the controller's cache. Over it, the route gets an
+// AllowlistTooLarge Warning Event and keeps its last policies (keep is true), or, when it has none
+// yet, the deny-all address, so it isn't left open (*ips is changed).
+func (r *HTTPRouteAllowlistingReconciler) limitCIDRsPerRule(ctx context.Context, route *gatewayApiv1.HTTPRoute, writer writers.L7PolicyWriter, gateway *gatewayApiv1.Gateway, rules int, ips *[]string) (keep bool, err error) {
+	if _, perRule := writer.(writers.CIDRsPerRuleWriter); !perRule || rules*len(*ips) <= resolvers.MaxAllowlistCIDRs {
+		return false, nil
+	}
+	msg := fmt.Sprintf("allowlist too large for gateway %s/%s: %d rules with %d CIDRs each give %d CIDRs in its AuthorizationPolicies, more than %d",
+		gateway.Namespace, gateway.Name, rules, len(*ips), rules*len(*ips), resolvers.MaxAllowlistCIDRs)
+	has, err := r.hasRoutePolicies(ctx, route)
+	if err != nil {
+		return false, err
+	}
+	if has {
+		msg += ": its policies keep their last CIDRs, until it has fewer rules or CIDRs"
+	} else {
+		msg += ": it has no policy yet and gets the deny-all address " + resolvers.DenyAllCIDR + ", until it has fewer rules or CIDRs"
+		*ips = []string{resolvers.DenyAllCIDR}
+	}
+	log.DefaultLogger.WithContext(ctx).Warnf("HTTPRoute %s/%s: %s", route.Namespace, route.Name, msg)
+	r.CidrResolver.WarningEvent(route, resolvers.AllowlistTooLargeReason, "WritePolicy", msg)
+	return has, nil
+}
+
 // hasRoutePolicies reports whether a writer has a policy of the route, not counting merged ones.
 func (r *HTTPRouteAllowlistingReconciler) hasRoutePolicies(ctx context.Context, route *gatewayApiv1.HTTPRoute) (bool, error) {
 	for _, w := range r.L7Writers {
@@ -250,6 +277,15 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			rulePaths = make([][]string, len(httproute.Spec.Rules))
 			for i, rule := range httproute.Spec.Rules {
 				rulePaths[i] = translatePaths(writer, rule.Matches)
+			}
+			keep, err := r.limitCIDRsPerRule(ctx, &httproute, writer, gateway, len(rulePaths), &allowedIps)
+			if err != nil {
+				return ctrl.Result{}, err
+			}
+			if keep {
+				// The route's policies keep their last CIDRs, as for an allowlist too large: nothing
+				// below runs, cleanup included, until the route or its CIDRs change.
+				return ctrl.Result{}, nil
 			}
 		}
 

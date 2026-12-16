@@ -34,7 +34,8 @@ type AllowRule struct {
 // restricts. It cannot be fixed in the policies alone: routing also uses methods, headers and query
 // parameters, which a policy cannot express (see docs/gateway-api.md#overlapping-paths-on-one-host).
 type OverlapReporter interface {
-	// ListForGateway returns the managed policies that can serve gateway: those in its namespace, as
+	// ListForGateway returns the managed policies that can serve gateway, read-only (they may be the
+	// cache's own objects): those in its namespace, as
 	// a policy's targetRefs can only name a Gateway of its own namespace. Listing every managed
 	// policy copied all of them from the cache on each reconcile.
 	ListForGateway(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error)
@@ -48,7 +49,9 @@ type OverlapReporter interface {
 // ListForGateway implements OverlapReporter.
 func (w *IstioL7Writer) ListForGateway(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error) {
 	list := &istiosecurityv1.AuthorizationPolicyList{}
-	opts := append(managedByUs(w.annotationPrefix, managedBy), client.InNamespace(gateway.Namespace))
+	// The check only reads the policies: no deep copy of each, with its CIDRs, on every reconcile.
+	// The list then shares its objects with the cache, so they must never be changed.
+	opts := append(managedByUs(w.annotationPrefix, managedBy), client.InNamespace(gateway.Namespace), client.UnsafeDisableDeepCopy)
 	if err := w.client.List(ctx, list, opts...); err != nil {
 		return nil, err
 	}
