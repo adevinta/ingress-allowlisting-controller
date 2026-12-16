@@ -61,6 +61,20 @@ func (r *HTTPRouteAllowlistingReconciler) managedByValue() string {
 	return managedByLabel(r.Prefix)
 }
 
+// hasRoutePolicies reports whether a writer has a policy of the route, not counting merged ones.
+func (r *HTTPRouteAllowlistingReconciler) hasRoutePolicies(ctx context.Context, route *gatewayApiv1.HTTPRoute) (bool, error) {
+	for _, w := range r.L7Writers {
+		policies, err := w.ListForRoute(ctx, r.managedByValue(), route.Namespace, route.Name)
+		if err != nil {
+			return false, err
+		}
+		if len(policies) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Reconcile writes the allowlist policies of one HTTPRoute.
 func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := log.DefaultLogger.WithContext(ctx).WithField("httproute", req.NamespacedName)
@@ -119,7 +133,9 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	var cidrResolved bool
 	resolveCIDRs := func() {
 		if !cidrResolved {
-			allowedIps, cidrErr = r.CidrResolver.GetCidrsFromObject(ctx, &httproute)
+			// Only this route's own policies count: a merged policy keeps its last state.
+			resolveCtx := resolvers.WithAllowlistExists(ctx, func(ctx context.Context) (bool, error) { return r.hasRoutePolicies(ctx, &httproute) })
+			allowedIps, cidrErr = r.CidrResolver.GetCidrsFromObject(resolveCtx, &httproute)
 			cidrResolved = true
 		}
 	}

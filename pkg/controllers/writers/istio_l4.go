@@ -87,6 +87,15 @@ func (w *IstioL4Writer) Delete(ctx context.Context, gateway *gatewayApiv1.Gatewa
 	return deleteIfOurs(ctx, w.client, policy, ours, "AuthorizationPolicy", "Gateway "+gateway.Name)
 }
 
+// HasPolicy reports whether the Gateway has the policy this writer writes for it.
+func (w *IstioL4Writer) HasPolicy(ctx context.Context, gateway *gatewayApiv1.Gateway) (bool, error) {
+	policy := &istiosecurityv1.AuthorizationPolicy{}
+	if err := w.client.Get(ctx, client.ObjectKey{Namespace: gateway.Namespace, Name: gateway.Name}, policy); err != nil {
+		return false, client.IgnoreNotFound(err)
+	}
+	return w.isOurs(policy, gateway), nil
+}
+
 // isOurs reports whether policy is the one this writer created for gateway (see isOurs).
 func (w *IstioL4Writer) isOurs(policy client.Object, gateway *gatewayApiv1.Gateway) bool {
 	return isOurs(policy, w.annotationPrefix, w.managedBy, OwnerKindGateway, gateway.Namespace, gateway.Name)

@@ -84,7 +84,30 @@ func (r *NetworkPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 
 	return ctrl.Result{}, nil
 }
+
+// hasIPBlock reports whether a rule of the NetworkPolicy has an ipBlock peer: the allowlist the
+// controller writes.
+func hasIPBlock(np netv1.NetworkPolicy) bool {
+	for _, rule := range np.Spec.Ingress {
+		for _, peer := range rule.From {
+			if peer.IPBlock != nil {
+				return true
+			}
+		}
+	}
+	for _, rule := range np.Spec.Egress {
+		for _, peer := range rule.To {
+			if peer.IPBlock != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r *NetworkPolicyReconciler) reconcileNetworkPolicy(ctx context.Context, networkPolicy netv1.NetworkPolicy) (netv1.NetworkPolicy, error) {
+	hasAllowlist := hasIPBlock(networkPolicy)
+	ctx = resolvers.WithAllowlistExists(ctx, func(context.Context) (bool, error) { return hasAllowlist, nil })
 	cidrs, err := r.CidrResolver.GetCidrsFromObject(ctx, &networkPolicy)
 	if errors.Is(err, resolvers.ErrAnnotationNotFound) {
 		return networkPolicy, err

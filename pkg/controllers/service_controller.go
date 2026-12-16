@@ -99,6 +99,8 @@ func (r *ServiceReconciler) reconcileService(ctx context.Context, service corev1
 		return service, nil
 	}
 
+	hasAllowlist := len(service.Spec.LoadBalancerSourceRanges) > 0
+	ctx = resolvers.WithAllowlistExists(ctx, func(context.Context) (bool, error) { return hasAllowlist, nil })
 	cidrs, err := r.CidrResolver.GetCidrsFromObject(ctx, &service)
 	if errors.Is(err, resolvers.ErrAnnotationNotFound) {
 		return service, err

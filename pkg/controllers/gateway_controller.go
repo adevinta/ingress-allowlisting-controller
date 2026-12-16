@@ -79,7 +79,14 @@ func (r *GatewayAllowlistingReconciler) Reconcile(ctx context.Context, req ctrl.
 
 	var allowedIps []string
 	var err error
-	allowedIps, err = r.CidrResolver.GetCidrsFromObject(ctx, &gateway)
+	exists := func(ctx context.Context) (bool, error) {
+		reader, ok := writer.(writers.L4PolicyReader)
+		if !ok {
+			return true, nil // can't tell: keep what there is
+		}
+		return reader.HasPolicy(ctx, &gateway)
+	}
+	allowedIps, err = r.CidrResolver.GetCidrsFromObject(resolvers.WithAllowlistExists(ctx, exists), &gateway)
 	if errors.Is(err, resolvers.ErrAnnotationNotFound) {
 		// Annotation removed — delete any previously created L4 AP.
 		if err := writer.Delete(ctx, &gateway); err != nil {
