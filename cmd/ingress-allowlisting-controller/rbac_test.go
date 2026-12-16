@@ -117,11 +117,77 @@ func TestRequiredPermissionsGrantedByChart(t *testing.T) {
 	l4, l7 := allWriters()
 	features := allFeatures
 	features.leaderElectionNamespace = ns
+	features.headersNamespace = ns
 	for _, p := range requiredPermissions(features, l4, l7) {
 		assert.True(t, granted(rules, p), "not granted by the chart: %+v", p)
 	}
 	for _, r := range rules.cluster {
 		assert.NotContains(t, r.Resources, "leases", "leases are granted per namespace, not cluster-wide")
+		assert.NotContains(t, r.Resources, "secrets", "Secrets are granted in the headers namespace only")
+		assert.NotContains(t, r.Resources, "configmaps", "ConfigMaps are granted in the headers namespace only")
+	}
+}
+
+// TestChartHeadersFromPermissions verifies where the chart lets the controller read Secrets and
+// ConfigMaps for headersFrom: by default only in the ClusterCIDRs headers namespace (a Role, the
+// release namespace unless clusterCIDRsHeadersNamespace is set), and in every namespace (the
+// ClusterRole) only with namespacedCIDRsHeadersEnabled.
+func TestChartHeadersFromPermissions(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	l4, l7 := allWriters()
+	render := func(t *testing.T, set string) roleRules {
+		t.Helper()
+		out, err := exec.Command("helm", "template", "test", "../../helm-chart/ingress-allowlisting-controller", "--namespace", "iac-test",
+			"--set", "httpHeadersEnabled=true,cidrSource.allowlist={https://a.example.com}"+set).Output()
+		require.NoError(t, err)
+		return parseRoles(t, out)
+	}
+	secretsIn := func(ns string) writers.Permission {
+		return writers.Permission{Resource: "secrets", Verb: "list", Namespace: ns}
+	}
+	clusterWide := writers.Permission{Resource: "secrets", Verb: "list"}
+
+	t.Run("default: the release namespace", func(t *testing.T) {
+		rules := render(t, "")
+		assert.True(t, granted(rules, secretsIn("iac-test")))
+		assert.False(t, granted(rules, secretsIn("team-a")), "not in a tenant's namespace")
+		assert.False(t, granted(rules, clusterWide))
+	})
+	t.Run("clusterCIDRsHeadersNamespace", func(t *testing.T) {
+		rules := render(t, ",clusterCIDRsHeadersNamespace=feeds")
+		assert.True(t, granted(rules, secretsIn("feeds")))
+		assert.False(t, granted(rules, secretsIn("iac-test")))
+	})
+	t.Run("namespacedCIDRsHeadersEnabled: every namespace", func(t *testing.T) {
+		rules := render(t, ",namespacedCIDRsHeadersEnabled=true")
+		assert.True(t, granted(rules, clusterWide))
+		assert.Empty(t, rules.namespaced["iac-test"], "no Role needed")
+		for _, p := range requiredPermissions(allFeatures, l4, l7) {
+			if p.Resource == "secrets" || p.Resource == "configmaps" {
+				assert.True(t, granted(rules, p), "%+v", p)
+			}
+		}
+	})
+}
+
+// TestHeadersFromPermissionsAreNamespaced verifies that the preflight checks Secrets and
+// ConfigMaps in the headers namespace only, and cluster-wide only when namespaced CIDRs may use
+// headersFrom too.
+func TestHeadersFromPermissionsAreNamespaced(t *testing.T) {
+	l4, l7 := allWriters()
+	features := allFeatures
+	features.headersNamespace = "iac"
+	var perms []writers.Permission
+	for _, p := range requiredPermissions(features, l4, l7) {
+		if p.Resource == "secrets" || p.Resource == "configmaps" {
+			perms = append(perms, p)
+		}
+	}
+	require.Len(t, perms, 6)
+	for _, p := range perms {
+		assert.Equal(t, "iac", p.Namespace, "%+v", p)
 	}
 }
 
@@ -238,6 +304,7 @@ func TestRBACGrantsNothingBeyondWhatIsUsed(t *testing.T) {
 	l4, l7 := allWriters()
 	features := allFeatures
 	features.leaderElectionNamespace = "iac-test"
+	features.headersNamespace = "iac-test"
 	required := requiredPermissions(features, l4, l7)
 
 	t.Run("generated role", func(t *testing.T) {

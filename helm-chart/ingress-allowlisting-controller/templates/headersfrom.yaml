@@ -1,0 +1,32 @@
+{{- if and .Values.httpHeadersEnabled (not .Values.namespacedCIDRsHeadersEnabled) }}
+{{- $ns := .Values.clusterCIDRsHeadersNamespace | default .Release.Namespace }}
+# headersFrom of ClusterCIDRs: Secrets and ConfigMaps only in the ClusterCIDRs headers namespace.
+# With namespacedCIDRsHeadersEnabled the ClusterRole grants them in every namespace instead.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-headers-from
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: "{{ .Release.Name }}"
+rules:
+- apiGroups: [""]
+  resources: ["secrets", "configmaps"]
+  verbs: ["get", "watch", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-headers-from
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: "{{ .Release.Name }}"
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-headers-from
+subjects:
+- kind: ServiceAccount
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+{{- end }}

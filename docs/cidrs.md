@@ -150,10 +150,17 @@ watched. When it is on (`--http-headers-enabled`, chart `httpHeadersEnabled: tru
 
 Where a reference may read from:
 
-- a **`CIDRs`** object: only its own namespace (`namespace` may be left out, or must be the same);
 - a **`ClusterCIDRs`**: only the namespace of `--cluster-cidrs-headers-namespace` (chart
   `clusterCIDRsHeadersNamespace`), by default the controller's own namespace. Left out,
-  `namespace` means that one; any other namespace fails the fetch.
+  `namespace` means that one; any other namespace fails the fetch;
+- a **`CIDRs`** object: by default nowhere, its fetch fails with
+  `--namespaced-cidrs-headers-enabled is off` and it keeps its last list. With
+  `--namespaced-cidrs-headers-enabled` (chart `namespacedCIDRsHeadersEnabled: true`), only its own
+  namespace (`namespace` may be left out, or must be the same).
+
+So by default the controller reads Secrets and ConfigMaps in one namespace only, and the chart
+grants them there only (a Role). `--namespaced-cidrs-headers-enabled` needs them in every
+namespace (the chart's ClusterRole).
 
 The headers are sent to the origin of `uri` only: a redirect to another scheme, host or port
 drops them (the redirect is still followed if the allowlist allows it).
@@ -634,7 +641,8 @@ Every key is optional; an unset key keeps the default. Things to know:
 | `--cidr-source-allow-insecure-http` | `false` | Allow remote sources over plain `http`, and `http://` allowlist entries. By default only `https` is fetched. `headersFrom` values are never sent over `http`, and a redirect from `https` to `http` is always refused. See [Restricting where sources can be fetched from](#restricting-where-sources-can-be-fetched-from). |
 | `--cidr-source-allow-private-destinations` | `false` | Allow remote sources to connect to loopback, link-local (cloud metadata), private and other non-public addresses. By default such connections are refused. |
 | `--secret-label-selector` | `<annotation-prefix>/cidr-header-source=true` | Label selector of the Secrets and ConfigMaps the controller caches and may read as headers. Others can't be read. Only used with `--http-headers-enabled`. |
-| `--cluster-cidrs-headers-namespace` | *(the controller's namespace)* | The only namespace the `headersFrom` of a `ClusterCIDRs` may read from. A `CIDRs` object always reads from its own namespace. |
+| `--cluster-cidrs-headers-namespace` | *(the controller's namespace)* | The only namespace the `headersFrom` of a `ClusterCIDRs` may read from. |
+| `--namespaced-cidrs-headers-enabled` | `false` | Let a `CIDRs` object use `headersFrom`, from its own namespace (chart: `namespacedCIDRsHeadersEnabled: true`). It needs read access to Secrets and ConfigMaps in every namespace. Off: only `ClusterCIDRs` may, and they are read in `--cluster-cidrs-headers-namespace` only. |
 
 ---
 

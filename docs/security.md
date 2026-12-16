@@ -322,20 +322,25 @@ any Secret the controller can read to a host of their choosing. The controller t
 - has it **off by default** (`--http-headers-enabled=false`): no access to Secrets or ConfigMaps;
 - when it is on, **reads only labelled Secrets and ConfigMaps**: it reads through its cache, which
   holds only those matching `--secret-label-selector` (default
-  `<annotation-prefix>/cidr-header-source=true`). RBAC can't filter by label and still grants
-  cluster-wide read; the selector is what limits it;
+  `<annotation-prefix>/cidr-header-source=true`). RBAC can't filter by label, so the selector is
+  what limits it within a namespace;
+- **lets only a `ClusterCIDRs` use it by default**, so it reads Secrets and ConfigMaps in one
+  namespace only, and the chart grants them there only (a Role). A pod taken over can't read the
+  Secrets of other namespaces;
 - when it is on, **refuses to start without `--cidr-source-allowlist`**: header values only go to
   listed origins;
-- lets a `CIDRs` object read only from its own namespace, and a `ClusterCIDRs` only from
-  `--cluster-cidrs-headers-namespace` (default: the controller's namespace), never `kube-system`
-  or another tenant's namespace;
+- lets a `ClusterCIDRs` read only from `--cluster-cidrs-headers-namespace` (default: the
+  controller's namespace), never `kube-system` or another tenant's namespace. A `CIDRs` object
+  only with `--namespaced-cidrs-headers-enabled`, from its own namespace: that needs read access
+  to Secrets and ConfigMaps in every namespace (the chart's ClusterRole);
 - **drops the headers on a redirect to another origin**, which Go doesn't do for custom headers,
   and never sends `Referer`, which would carry the source URL with its query to the redirect target.
 
 Label only the Secrets meant as headers, or list the header keys in `headersFrom[].keys` so the
 other keys of a shared Secret are not sent. Keep them in namespaces whose writers you trust with
-them: anyone who can create a `CIDRs` object in a namespace can send its labelled Secrets to an
-allowlisted origin.
+them: anyone who can create a `ClusterCIDRs` can send the labelled Secrets of the headers
+namespace to an allowlisted origin, and with `--namespaced-cidrs-headers-enabled` anyone who can
+create a `CIDRs` object in a namespace those of that namespace.
 
 See [Headers from Secrets and ConfigMaps](cidrs.md#headers-from-secrets-and-configmaps-headersfrom).
 

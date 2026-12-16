@@ -48,6 +48,18 @@ Find the labelled ones with
 `kubectl get authorizationpolicies,middlewares -A -l 'app.kubernetes.io/managed-by=ingress-allowlisting-controller,!<prefix>/owner-kind'`;
 a Gateway policy without labels is named after its Gateway and has it as owner.
 
+**Only ClusterCIDRs may use `headersFrom`** from the release after v0.6.6, with
+`--http-headers-enabled`. A namespaced CIDRs object with `headersFrom` fails its fetch (it keeps
+its last list, and the `UpToDate` condition says `--namespaced-cidrs-headers-enabled is off`). The
+chart then grants Secrets and ConfigMaps only in the ClusterCIDRs headers namespace (a Role in
+`clusterCIDRsHeadersNamespace`, by default the release namespace), no longer in every namespace.
+Look for affected objects with
+`kubectl get cidrs -A -o jsonpath='{range .items[?(@.spec.location.headersFrom)]}{.metadata.namespace}/{.metadata.name}{"\n"}{end}'`;
+move them to ClusterCIDRs, or set `--namespaced-cidrs-headers-enabled` (Helm:
+`namespacedCIDRsHeadersEnabled: true`), which grants Secrets and ConfigMaps in every namespace as
+before. With your own RBAC, the controller checks `get`, `list` and `watch` on them in the headers
+namespace only.
+
 **A new object whose allowlist is too large is denied** from the release after v0.6.3. An object
 over the 64-name or 50,000-CIDR limit (or an Ingress whose annotation would be over 256 KiB)
 that has no allowlist from the controller yet gets the deny-all address `127.0.0.2/32`, with the

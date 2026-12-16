@@ -115,6 +115,8 @@ type CIDRReconciler struct {
 	now func() time.Time
 }
 
+// Secrets and ConfigMaps for headersFrom. The chart grants them only in the ClusterCIDRs headers
+// namespace, and in every namespace only with namespacedCIDRsHeadersEnabled.
 // +kubebuilder:rbac:groups="",resources=secrets;configmaps,verbs=get;list;watch
 // +kubebuilder:rbac:groups=ipam.adevinta.com,resources=cidrs;clustercidrs,verbs=get;list;watch
 
@@ -447,9 +449,11 @@ func (r *CIDRReconciler) addHTTPSource(ctx context.Context, cidrs ipamv1alpha1.C
 	return cidrValues, dropped, nil
 }
 
-// resolveNamespace returns the namespace a headersFrom reference reads from: a CIDRs object's own
-// namespace, or for a ClusterCIDRs (no namespace) the one --cluster-cidrs-headers-namespace allows.
-// Otherwise whoever can create a ClusterCIDRs could send any Secret of the cluster as headers.
+// resolveNamespace returns the namespace a headersFrom reference reads from: for a ClusterCIDRs (no
+// namespace) the one --cluster-cidrs-headers-namespace allows, otherwise whoever can create a
+// ClusterCIDRs could send any Secret of the cluster as headers. A CIDRs object reads from its own
+// namespace, and only with --namespaced-cidrs-headers-enabled: without it the controller may only
+// read Secrets and ConfigMaps in the ClusterCIDRs headers namespace.
 func (r *CIDRReconciler) resolveNamespace(objectNamespace string, objectRef ipamv1alpha1.ObjectRef) (string, error) {
 	if objectNamespace == "" {
 		allowed := r.SourceOptions.ClusterHeadersNamespace
@@ -460,6 +464,9 @@ func (r *CIDRReconciler) resolveNamespace(objectNamespace string, objectRef ipam
 			return "", fmt.Errorf("headersFrom %s: a ClusterCIDRs may only read from namespace %s (--cluster-cidrs-headers-namespace), not %s", objectRef.Name, allowed, objectRef.Namespace)
 		}
 		return allowed, nil
+	}
+	if !r.SourceOptions.NamespacedHeadersEnabled {
+		return "", fmt.Errorf("headersFrom %s: only a ClusterCIDRs may read Secrets and ConfigMaps, --namespaced-cidrs-headers-enabled is off", objectRef.Name)
 	}
 	if objectRef.Namespace != "" && objectNamespace != objectRef.Namespace {
 		return "", fmt.Errorf("namespace mismatch: %s != %s", objectNamespace, objectRef.Namespace)
