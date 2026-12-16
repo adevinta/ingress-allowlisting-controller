@@ -10,6 +10,7 @@ import (
 
 	log "github.com/adevinta/go-log-toolkit"
 	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
 	v1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -218,7 +219,9 @@ func getIpsFromAnnotation(ctx context.Context, annotationValue string, resolver 
 
 	if (len(allowNames) > 0) && found == 0 {
 		collected.cidrs[DenyAllCIDR] = struct{}{}
-		log.Warnf("No valid CIDRsList object found for '%s'. Check object exists and annotation is comma-separated. %s %s configured to DenyAll", annotationValue, object.GetObjectKind().GroupVersionKind().Kind, object.GetName())
+		// The value is cut: it can repeat a name up to the annotation size limit, and this is logged
+		// on every reconcile.
+		log.Warnf("No valid CIDRsList object found for '%s'. Check object exists and annotation is comma-separated. %s %s/%s configured to DenyAll", util.CutLogged(annotationValue), object.GetObjectKind().GroupVersionKind().Kind, object.GetNamespace(), object.GetName())
 	}
 	return nil
 }

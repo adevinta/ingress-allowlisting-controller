@@ -12,6 +12,8 @@ import (
 	"time"
 
 	log "github.com/adevinta/go-log-toolkit"
+
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
 )
 
 // Access control for EXTERNAL (HTTP-fetched) CIDR sources.
@@ -370,11 +372,11 @@ func redactURI(uri string) string {
 	return redactURL(u)
 }
 
-// redactURL is redactURI for a parsed URL, cut to maxLoggedCauseBytes: a redirect target comes
+// redactURL is redactURI for a parsed URL, cut to util.MaxLoggedBytes: a redirect target comes
 // from the response, and its Location may be up to maxSourceResponseHeaderBytes long. It goes
 // into the log, and into the condition when a redirect is refused.
 func redactURL(u *url.URL) string {
-	return cutLogged((&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String())
+	return util.CutLogged((&url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}).String())
 }
 
 // redactFetchError redacts the URL Go puts into a failed request's error (it masks only the
