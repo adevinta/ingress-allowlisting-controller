@@ -35,11 +35,21 @@ import (
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
 )
 
+// maxCIDRLength is the longest entry accepted, as the CRD limits spec.cidrs: the longest real one,
+// a full IPv6 address with /128, is under 50 bytes. net.ParseCIDR accepts any number of leading
+// zeros in the prefix length, and an entry is kept as written, so without it one entry of a remote
+// source could be megabytes, too large for the status and quoted in full in errors and logs.
+const maxCIDRLength = 64
+
 // normalizeCIDR returns s as a CIDR: a CIDR as written (10.0.0.5/8 stays 10.0.0.5/8), a bare IP as
 // a host route (/32 for IPv4, /128 for IPv6). ok is false if s is neither. It uses the same parser
-// as the rest of the controller, so what it accepts is exactly what can be enforced.
+// as the rest of the controller, so what it accepts is exactly what can be enforced. An entry
+// longer than maxCIDRLength is refused.
 func normalizeCIDR(s string) (cidr string, ok bool) {
 	s = strings.TrimSpace(s)
+	if len(s) > maxCIDRLength {
+		return "", false
+	}
 	if _, _, err := net.ParseCIDR(s); err == nil {
 		return s, true
 	}

@@ -659,9 +659,11 @@ Every key is optional; an unset key keeps the default. Things to know:
   entry, keep it until their `spec.cidrs` is edited; the controller leaves it out of
   `status.cidrs`, and the `UpToDate` condition names it (the first five), e.g.
   `All CIDRs are up to date (invalid entries in spec.cidrs ignored: "10.0.0")`.
-- Values from a remote source that are neither CIDRs nor IP addresses are dropped before they reach
-  `status.cidrs`, so the status holds no text of the response, only what looks like an address. A
-  CEL expression can still build addresses from other parts of the response, so this keeps the
+- Values from a remote source that are neither CIDRs nor IP addresses, or are longer than 64
+  characters (the CRD's limit for `spec.cidrs`), are dropped before they reach `status.cidrs`. Go's
+  parser accepts any number of leading zeros in a prefix length (`1.2.3.4/0…032`), so without the
+  length limit one entry could be megabytes. The status therefore holds no text of the response,
+  only what looks like an address. A CEL expression can still build addresses from other parts of the response, so this keeps the
   status from being a copy of the response, not the response from being read: see
   [Security considerations](security.md#resource-limits-on-remote-cidr-sources). The `UpToDate`
   condition and a log line say how many were dropped, never which. If nothing usable is left, the previous

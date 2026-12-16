@@ -2,7 +2,9 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,6 +35,12 @@ func TestNormalizeCIDR(t *testing.T) {
 		{"10.0.0.0/33", "", false},
 		{"Bearer secret-token", "", false},
 		{"", "", false},
+		// net.ParseCIDR accepts leading zeros in the prefix length: short ones pass, as written
+		// (the resolver writes them as /32), long ones are refused.
+		{"1.2.3.4/032", "1.2.3.4/032", true},
+		{"ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128", true},
+		{"1.2.3.4/" + strings.Repeat("0", 60) + "32", "", false},
+		{"0.0.0.0/" + strings.Repeat("0", 1000), "", false},
 	}
 	for _, tc := range cases {
 		got, ok := normalizeCIDR(tc.in)
@@ -116,4 +124,21 @@ func TestCIDRsReconcileInlineValues(t *testing.T) {
 
 	assert.Equal(t, []string{"1.2.3.4/32", "10.0.0.5/8", "192.168.0.0/16", "2001:db8::1/128"}, stored.Status.CIDRs)
 	assert.Equal(t, `All CIDRs are up to date (invalid entries in spec.cidrs ignored: "typo")`, stored.Status.Conditions[0].Message)
+}
+
+// TestCIDRsReconcileRemoteRefusesLongEntries verifies that a remote entry longer than an entry may
+// be (a prefix length padded with 2 MiB of zeros, which net.ParseCIDR accepts) is dropped and only
+// counted: it doesn't reach the status, nor, when it is too broad, the breadth error.
+func TestCIDRsReconcileRemoteRefusesLongEntries(t *testing.T) {
+	zeros := strings.Repeat("0", 2<<20)
+	body, err := json.Marshal([]string{"1.2.3.4/" + zeros + "32", "0.0.0.0/" + zeros, "192.0.2.0/24"})
+	require.NoError(t, err)
+
+	stored := reconcileRemote(t, string(body), nil, ipamv1alpha1.CIDRsStatus{})
+
+	assert.Equal(t, []string{"192.0.2.0/24"}, stored.Status.CIDRs)
+	require.Len(t, stored.Status.Conditions, 1)
+	assert.Equal(t, v1.ConditionTrue, stored.Status.Conditions[0].Status, "the too-broad entry is dropped, not a breadth error")
+	assert.Contains(t, stored.Status.Conditions[0].Message, "(2 invalid entries ignored)")
+	assert.Less(t, len(stored.Status.Conditions[0].Message), 1024)
 }
