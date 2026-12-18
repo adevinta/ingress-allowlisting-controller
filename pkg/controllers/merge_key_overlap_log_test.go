@@ -15,6 +15,7 @@ import (
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/util"
 )
 
 // TestInvalidMergeKeyIsCutInLogsAndEvents verifies that an invalid merge key of 250 KiB is quoted
@@ -25,7 +26,9 @@ func TestInvalidMergeKeyIsCutInLogsAndEvents(t *testing.T) {
 	err := writers.ValidateMergeKey(key)
 	require.Error(t, err)
 	assert.Less(t, len(err.Error()), 1<<10)
-	assert.Contains(t, err.Error(), fmt.Sprintf("%q", key[:64]+fmt.Sprintf("... (%d more bytes left out)", len(key)-64)))
+	assert.Contains(t, err.Error(), fmt.Sprintf("%q", util.CutTo(key, writers.MaxQuotedAnnotation)))
+	assert.Contains(t, err.Error(), `"Shop_xxx`)
+	assert.Contains(t, err.Error(), "more bytes left out)")
 
 	route := mergeRoute("my-route", "ns", key)
 	c := fake.NewClientBuilder().WithScheme(extendedScheme).
@@ -57,4 +60,20 @@ func TestOverlapNoteListsAFewPaths(t *testing.T) {
 	assert.Contains(t, note, "h0004.example.com and 1995 more (gateway ns/gw)")
 	assert.Equal(t, "/a,/b", listOrAll([]string{"/a", "/b"}, "all"))
 	assert.Equal(t, "all", listOrAll(nil, "all"))
+}
+
+// TestOverlapEventFitsTheEventsAPI verifies that the overlap Event of a route with a long name and
+// a long path stays under the events API's 1,024 bytes, so its owner still gets it.
+func TestOverlapEventFitsTheEventsAPI(t *testing.T) {
+	long := "/admin/" + strings.Repeat("p", 1000)
+	recorded := reconcileOverlap(t, []*gatewayApiv1.HTTPRoute{
+		overlapRoute("site-"+strings.Repeat("s", 200), "/", "everyone", nil),
+		overlapRoute("admin", long, "office", nil),
+	})
+
+	if assert.Len(t, recorded["admin"], 1) {
+		note := strings.TrimPrefix(recorded["admin"][0], "Warning OverlappingAllowPolicies ")
+		assert.LessOrEqual(t, len(note), 1024)
+		assert.Contains(t, note, "more bytes left out)")
+	}
 }
