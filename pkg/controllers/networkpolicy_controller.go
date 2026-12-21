@@ -125,10 +125,10 @@ func (r *NetworkPolicyReconciler) reconcileNetworkPolicy(ctx context.Context, ne
 		peers = append(peers, netv1.NetworkPolicyPeer{IPBlock: &block})
 	}
 
+	// policyTypes is yours to set (docs/networkpolicy.md): the controller writes one rule per type
+	// it names. Without it, no rule is written here — on a real API server the object always has
+	// policyTypes (defaulted to Ingress when unspecified), so an empty one only shows up in tests.
 	policyTypes := networkPolicy.Spec.PolicyTypes
-	if len(policyTypes) == 0 {
-		policyTypes = []netv1.PolicyType{netv1.PolicyTypeEgress}
-	}
 
 	// Preserve existing ports before recreating networkPolicy
 	var existingEgressPorts []netv1.NetworkPolicyPort

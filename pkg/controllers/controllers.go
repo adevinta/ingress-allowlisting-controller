@@ -89,19 +89,17 @@ func logAnnotationRemoval(kind, annotationPrefix string) predicate.Funcs {
 	}
 }
 
-// gatewayNameLabel is the Gateway API label implementations put on the resources they create for a
-// Gateway (Istio on the Service and Deployment of the gateway).
-const gatewayNameLabel = gatewayApiv1.GroupName + "/gateway-name"
-
-// gatewayOwnerName returns the name of the Gateway obj was generated for, from its ownerReferences
-// or else the standard gateway-name label, or "" if it doesn't belong to a Gateway.
+// gatewayOwnerName returns the name of the Gateway obj was generated for, from its
+// ownerReferences, or "" if it doesn't belong to a Gateway. Only a real ownerReference counts: the
+// gateway-name label is set by whoever edits the Service, and made an annotated Service skip its
+// own allowlist.
 func gatewayOwnerName(obj client.Object) string {
 	for _, ref := range obj.GetOwnerReferences() {
 		if ref.Kind == "Gateway" && strings.HasPrefix(ref.APIVersion, gatewayApiv1.GroupName+"/") {
 			return ref.Name
 		}
 	}
-	return obj.GetLabels()[gatewayNameLabel]
+	return ""
 }
 
 // managedByLabel is the app.kubernetes.io/managed-by value on the objects the writers create, for

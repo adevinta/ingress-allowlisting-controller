@@ -3,12 +3,14 @@ package controllers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 
 	corev1 "k8s.io/api/core/v1"
 
 	log "github.com/adevinta/go-log-toolkit"
 	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -91,11 +93,17 @@ func (r *ServiceReconciler) reconcileService(ctx context.Context, service corev1
 	// loadBalancerSourceRanges is only valid for type=LoadBalancer Services; the API
 	// server rejects it on any other type. Skip other types before resolving CIDRs, so a
 	// non-LoadBalancer Service never emits a not-found Event or sets the missing-CIDRs
-	// metric for something we don't manage. Logged at debug: the Service watch has no
-	// annotation filter, so every non-LoadBalancer Service in the cluster reaches this and
-	// it would be noise at a higher level.
+	// metric for something we don't manage. The watch has no annotation filter, so every
+	// non-LoadBalancer Service in the cluster reaches this; the Event is only for an
+	// annotated one, whose owner expects an allowlist and sees none.
 	if service.Spec.Type != corev1.ServiceTypeLoadBalancer {
-		log.Debugf("Service %s/%s is not of type LoadBalancer (%s); skipping loadBalancerSourceRanges", service.GetNamespace(), service.GetName(), service.Spec.Type)
+		if hasAllowlistAnnotation(r.CidrResolver.AnnotationPrefix, &service) {
+			msg := fmt.Sprintf("allowlist not applied: the Service is of type %s, and loadBalancerSourceRanges exists only on type LoadBalancer", service.Spec.Type)
+			log.Warnf("Service %s/%s: %s", service.GetNamespace(), service.GetName(), msg)
+			r.CidrResolver.WarningEvent(&service, writers.AllowlistNotAppliedReason, "UpdateService", msg)
+		} else {
+			log.Debugf("Service %s/%s is not of type LoadBalancer (%s); skipping loadBalancerSourceRanges", service.GetNamespace(), service.GetName(), service.Spec.Type)
+		}
 		return service, nil
 	}
 

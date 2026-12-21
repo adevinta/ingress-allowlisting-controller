@@ -310,6 +310,12 @@ policy of the route itself is not warned about, as it opens nothing. The full de
 policies with their hosts and paths, is in the controller log at debug level, which only operators
 read.
 
+The check doesn't compare a route's policies with the **Gateway's own** allowlist policy
+(Gateway-level allowlisting): that one opens every route's paths to the Gateway's CIDRs whatever
+the routes say, so the warning would fire on most routes of such a Gateway. A route's policy can
+never narrow a Gateway-level policy — ALLOW-OR again. Put fine-grained allowlists on the routes,
+and keep the Gateway-level one to what every route may see.
+
 What to do instead:
 
 - **A hostname per audience**: `shop.example.com` for everyone, `admin.shop.example.com` for the
