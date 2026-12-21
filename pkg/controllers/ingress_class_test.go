@@ -30,11 +30,12 @@ func classIngress() *netv1.Ingress {
 	}
 }
 
-// ingressClass is an IngressClass served by controller, the default one when defaultClass.
+// ingressClass is an IngressClass served by controller, the default one when defaultClass. The
+// default is marked with an annotation, as Kubernetes does — a label there is not the marker.
 func ingressClass(name, controller string, defaultClass bool) *netv1.IngressClass {
 	ic := &netv1.IngressClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: netv1.IngressClassSpec{Controller: controller}}
 	if defaultClass {
-		ic.Labels = map[string]string{"ingressclass.kubernetes.io/is-default-class": "true"}
+		ic.Annotations = map[string]string{"ingressclass.kubernetes.io/is-default-class": "true"}
 	}
 	return ic
 }
@@ -100,10 +101,33 @@ func TestIngressClassChecked(t *testing.T) {
 	})
 
 	t.Run("the default class is used when none is given", func(t *testing.T) {
-		whitelist, events := reconcileClass(t, classIngress(), ingressClass("nginx", "k8s.io/ingress-nginx", true))
+		whitelist, events := reconcileClass(t, classIngress(),
+			ingressClass("nginx", "k8s.io/ingress-nginx", true),
+			ingressClass("alb", "ingress.k8s.aws/alb", false),
+		)
 
 		assert.Equal(t, "192.0.2.0/24", whitelist)
 		assert.Empty(t, events)
+	})
+
+	t.Run("a label is not the default marker", func(t *testing.T) {
+		// Kubernetes marks the default class with an annotation: with only the label, no default
+		// is determinable and the annotation is written as before.
+		cls := ingressClass("alb", "ingress.k8s.aws/alb", false)
+		cls.Labels = map[string]string{"ingressclass.kubernetes.io/is-default-class": "true"}
+		whitelist, events := reconcileClass(t, classIngress(), cls)
+
+		assert.Equal(t, "192.0.2.0/24", whitelist)
+		assert.Empty(t, events)
+	})
+
+	t.Run("a default class of another controller is not nginx", func(t *testing.T) {
+		whitelist, events := reconcileClass(t, classIngress(), ingressClass("alb", "ingress.k8s.aws/alb", true))
+
+		assert.Empty(t, whitelist, "the default is ALB: the nginx annotation would be ignored")
+		if assert.Len(t, events, 1) {
+			assert.Contains(t, events[0], "Warning AllowlistNotApplied")
+		}
 	})
 
 	t.Run("no class determinable writes it as before", func(t *testing.T) {
