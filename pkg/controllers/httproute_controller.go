@@ -139,11 +139,11 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			mergeKey = ""
 		}
 	}
-	if mergeKey == "" {
-		// Route is not in merge mode — clean up any stale merged APs where this route was the last member.
-		if err := r.cleanupOrphanedMergedAPs(ctx, &httproute, parentRefs); err != nil {
-			return ctrl.Result{}, err
-		}
+	// Clean up merged APs whose group has no member left — also for a route with a merge key:
+	// the last member changing its key, or moving to another Gateway, must not leave the old
+	// merged AP with its old CIDRs until a restart. The route's own group is kept.
+	if err := r.cleanupOrphanedMergedAPs(ctx); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	granularity, validGranularity, granularityNote := writers.RouteGranularity(&httproute, r.CidrResolver.AnnotationPrefix)
@@ -630,65 +630,46 @@ func (r *HTTPRouteAllowlistingReconciler) inMergeGroup(route *gatewayApiv1.HTTPR
 	return route.Annotations[r.mergeAnnotation()] == key && route.DeletionTimestamp.IsZero()
 }
 
-// cleanupOrphanedMergedAPs checks whether the route just left a merge group as the last member.
-// For each gateway the route is attached to, it looks for a merged AP whose group now has
-// no remaining siblings in the cache — and confirms via APIReader before deleting.
+// cleanupOrphanedMergedAPs deletes every merged AP whose merge group has no member left, on every
+// Gateway. It runs on each reconcile with an allowlist annotation, also for a route with a merge
+// key: the last member changing its key, or moving to another Gateway, must not leave the old
+// merged AP with its old CIDRs until a restart. Its own group is kept — the route is a member of
+// it, and the API read below also covers a cache that still shows its old key.
 //
 // The merged AP's owner-name label holds LabelSafe(mergeKey), which differs from the key when it
 // is longer than 63 characters: routes are matched on LabelSafe of their key, and the AP found is
 // deleted as it is, since its name can't be rebuilt from the label. The routes are listed at most
-// once per call (cache, then API), not once per merged AP.
-func (r *HTTPRouteAllowlistingReconciler) cleanupOrphanedMergedAPs(ctx context.Context, httproute *gatewayApiv1.HTTPRoute, parentRefs []gatewayApiv1.ParentReference) error {
+// once per call (cache, then API), not once per merged AP, and the API is read only when the
+// cache shows a group with no member.
+func (r *HTTPRouteAllowlistingReconciler) cleanupOrphanedMergedAPs(ctx context.Context) error {
 	log := log.DefaultLogger.WithContext(ctx)
 	var cached, confirmed *gatewayApiv1.HTTPRouteList // listed on first need, once per call
-	for _, ref := range parentRefs {
-		gatewayNS := httproute.Namespace
-		if ref.Namespace != nil {
-			gatewayNS = string(*ref.Namespace)
-		}
-		gateway := &gatewayApiv1.Gateway{}
-		if err := r.Get(ctx, types.NamespacedName{Name: string(ref.Name), Namespace: gatewayNS}, gateway); err != nil {
-			if client.IgnoreNotFound(err) != nil {
-				return err
-			}
-			continue
-		}
-		gwClass := &gatewayApiv1.GatewayClass{}
-		if err := r.Get(ctx, types.NamespacedName{Name: string(gateway.Spec.GatewayClassName)}, gwClass); err != nil {
-			if client.IgnoreNotFound(err) != nil {
-				return err
-			}
-			continue
-		}
-		writer, ok := r.L7Writers[string(gwClass.Spec.ControllerName)]
-		if !ok {
-			continue
-		}
+	for _, writer := range r.L7Writers {
 		mw, ok := writer.(writers.MergeableL7PolicyWriter)
 		if !ok {
 			continue
 		}
-
-		merged, err := mw.ListMerged(ctx, r.managedByValue(), gateway)
+		merged, err := mw.ListAllMerged(ctx, r.managedByValue())
 		if err != nil {
 			return err
 		}
 		for _, obj := range merged {
 			keyLabel := obj.GetLabels()[writers.OwnerNameLabel(r.CidrResolver.AnnotationPrefix)]
-			// Only the merged policies of this Gateway: another Gateway of the namespace can have a
-			// merge group with members there and none here. Skipped before the sibling checks, which
-			// read the API directly.
-			if keyLabel == "" || !mw.ServesGateway(obj, gateway) {
+			if keyLabel == "" {
 				continue
 			}
-			// Check cache: any sibling still in this group?
+			gwNS, gwName, ok := mw.MergedTargetGateway(obj)
+			if !ok {
+				continue
+			}
+			// Check cache: any sibling still in this group on this Gateway?
 			if cached == nil {
 				cached = &gatewayApiv1.HTTPRouteList{}
 				if err := r.List(ctx, cached); err != nil {
 					return err
 				}
 			}
-			if r.hasMergeSibling(cached.Items, keyLabel, gateway) {
+			if r.hasMergeSibling(cached.Items, keyLabel, gwName, gwNS) {
 				continue
 			}
 			// Confirm via direct API read before deleting.
@@ -698,25 +679,25 @@ func (r *HTTPRouteAllowlistingReconciler) cleanupOrphanedMergedAPs(ctx context.C
 					return err
 				}
 			}
-			if r.hasMergeSibling(confirmed.Items, keyLabel, gateway) {
+			if r.hasMergeSibling(confirmed.Items, keyLabel, gwName, gwNS) {
 				continue
 			}
 			if err := mw.Delete(ctx, obj); err != nil {
 				return err
 			}
-			log.Infof("Deleted orphaned merged AuthorizationPolicy %s/%s: its merge group has no routes left on gateway %s", obj.GetNamespace(), obj.GetName(), gateway.Name)
+			log.Infof("Deleted orphaned merged AuthorizationPolicy %s/%s: its merge group has no routes left on gateway %s/%s", obj.GetNamespace(), obj.GetName(), gwNS, gwName)
 		}
 	}
 	return nil
 }
 
 // hasMergeSibling reports whether one of routes is in the merge group whose merged AP has the
-// owner-name label keyLabel (LabelSafe of the key) and points to gateway.
-func (r *HTTPRouteAllowlistingReconciler) hasMergeSibling(routes []gatewayApiv1.HTTPRoute, keyLabel string, gateway *gatewayApiv1.Gateway) bool {
+// owner-name label keyLabel (LabelSafe of the key) and points to the Gateway gwName/gwNS.
+func (r *HTTPRouteAllowlistingReconciler) hasMergeSibling(routes []gatewayApiv1.HTTPRoute, keyLabel, gwName, gwNS string) bool {
 	for i := range routes {
 		key := routes[i].Annotations[r.mergeAnnotation()]
 		if key != "" && writers.LabelSafe(key) == keyLabel && r.inMergeGroup(&routes[i], key) &&
-			httproutePointsToGateway(&routes[i], gateway.Name, gateway.Namespace) {
+			httproutePointsToGateway(&routes[i], gwName, gwNS) {
 			return true
 		}
 	}

@@ -129,7 +129,7 @@ func TestMergedCleanupListsRoutesOnce(t *testing.T) {
 	}
 
 	cachedLists, apiLists = 0, 0
-	require.NoError(t, r.cleanupOrphanedMergedAPs(ctx, mergeRoute("plain", "other", ""), mergeRoute("plain", "other", "").Spec.ParentRefs))
+	require.NoError(t, r.cleanupOrphanedMergedAPs(ctx))
 	assert.Equal(t, 1, cachedLists, "cache lists")
 	assert.Equal(t, 1, apiLists, "API lists")
 	for _, key := range keys {
