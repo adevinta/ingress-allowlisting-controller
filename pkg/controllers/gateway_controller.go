@@ -58,14 +58,12 @@ func (r *GatewayAllowlistingReconciler) Reconcile(ctx context.Context, req ctrl.
 		if client.IgnoreNotFound(err) != nil {
 			return ctrl.Result{}, err
 		}
-		// GatewayClass was deleted — attempt cleanup with all registered writers to avoid orphaned APs.
-		for _, w := range r.L4Writers {
-			if err := w.Delete(ctx, &gateway); err != nil {
-				return ctrl.Result{}, err
-			}
-		}
-		log.Infof("GatewayClass %s not found, cleaned up gateway %s", gateway.Spec.GatewayClassName, gateway.Name)
-		notApplied(ctx, r.CidrResolver, "Gateway", &gateway, fmt.Sprintf("GatewayClass %s not found", gateway.Spec.GatewayClassName))
+		// The class is missing: deleted, or a restore or a controller restart before it is back.
+		// Deleting the policy would open the Gateway for as long as the class is gone: it keeps
+		// its last state. Nothing deletes it while the class is missing; a policy for a Gateway
+		// that no controller serves does nothing, and deleting the Gateway deletes it.
+		log.Warnf("GatewayClass %s of gateway %s not found: the allowlist policy keeps its last state", gateway.Spec.GatewayClassName, gateway.Name)
+		notApplied(ctx, r.CidrResolver, "Gateway", &gateway, fmt.Sprintf("GatewayClass %s not found: the allowlist policy keeps its last state", gateway.Spec.GatewayClassName))
 		return ctrl.Result{}, nil
 	}
 

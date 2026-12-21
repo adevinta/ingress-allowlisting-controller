@@ -622,9 +622,12 @@ func TestReconcileGatewayDuplicateCIDRsAcrossGroups(t *testing.T) {
 		"shared CIDRs across groups must not be duplicated in the AuthorizationPolicy")
 }
 
-// TestReconcileGatewayClassDeletedCleansUpAP verifies that when a GatewayClass is deleted,
-// the gateway controller still cleans up the AuthorizationPolicy rather than leaving it orphaned.
-func TestReconcileGatewayClassDeletedCleansUpAP(t *testing.T) {
+// TestReconcileGatewayClassDeletedKeepsThePolicy verifies that when a GatewayClass is missing —
+// deleted, or a restore or restart before the CRD is back — the Gateway's AuthorizationPolicy
+// keeps its last state: deleting it would open the Gateway for as long as the class is gone,
+// while Istio may still serve its last config. The startup orphan cleanup deletes the policy when
+// the class is really gone.
+func TestReconcileGatewayClassDeletedKeepsThePolicy(t *testing.T) {
 	localnetCidrs := &ipamv1alpha1.CIDRs{
 		ObjectMeta: metav1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
 		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"10.0.0.0/8"}},
@@ -647,11 +650,17 @@ func TestReconcileGatewayClassDeletedCleansUpAP(t *testing.T) {
 
 	// Delete the GatewayClass.
 	assert.NoError(t, k8sClient.Delete(context.Background(), gwClass))
+	recordedEvents(t, reconciler.CidrResolver)
 
-	// Second reconcile — AP must be cleaned up even though GatewayClass is gone.
+	// Second reconcile — the policy keeps its last state, with an Event on the Gateway.
 	_, err = reconciler.Reconcile(context.Background(), reconcile.Request{NamespacedName: client.ObjectKey{Name: "test", Namespace: "mynamespace"}})
 	assert.NoError(t, err)
 
-	err = k8sClient.Get(context.Background(), client.ObjectKey{Name: "test", Namespace: "mynamespace"}, ap)
-	assert.True(t, apierrors.IsNotFound(err), "AP must be deleted when GatewayClass is removed")
+	assert.NoError(t, k8sClient.Get(context.Background(), client.ObjectKey{Name: "test", Namespace: "mynamespace"}, ap),
+		"the policy keeps its last state while the class is missing")
+	events := recordedEvents(t, reconciler.CidrResolver)
+	if assert.Len(t, events, 1) {
+		assert.Contains(t, events[0], "Warning AllowlistNotApplied")
+		assert.Contains(t, events[0], "keeps its last state")
+	}
 }

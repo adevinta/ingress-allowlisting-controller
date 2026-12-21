@@ -271,7 +271,12 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			if client.IgnoreNotFound(err) != nil {
 				return ctrl.Result{}, err
 			}
-			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("GatewayClass %s of gateway %s/%s not found", gateway.Spec.GatewayClassName, gateway.Namespace, gateway.Name))
+			// The writer is unknown, so nothing is written, but the route's policies keep their
+			// last state (keepPoliciesOfMissingClass).
+			if err := r.keepPoliciesOfMissingClass(ctx, &httproute, invokedWriters); err != nil {
+				return ctrl.Result{}, err
+			}
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("GatewayClass %s of gateway %s/%s not found: the route's policies for it keep their last state", gateway.Spec.GatewayClassName, gateway.Namespace, gateway.Name))
 			continue
 		}
 		writer, ok := r.L7Writers[string(gwClass.Spec.ControllerName)]
@@ -519,6 +524,25 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 
 	r.warnOverlaps(ctx, &httproute, mergeKey, overlaps)
 	return ctrl.Result{}, nil
+}
+
+// keepPoliciesOfMissingClass counts every writer with a policy of the route as invoked, for a
+// parentRef whose GatewayClass is missing: deleted, or a restore or restart before it is back.
+// Its writer is unknown then, and the cleanup of writers not invoked would otherwise delete the
+// route's policies and open it while the class is gone. The ref isn't refused, so the per-route
+// stale cleanup keeps them too. Nothing deletes them while the class is missing; once it is back,
+// the next reconcile judges them again.
+func (r *HTTPRouteAllowlistingReconciler) keepPoliciesOfMissingClass(ctx context.Context, route *gatewayApiv1.HTTPRoute, invokedWriters map[string]struct{}) error {
+	for name, w := range r.L7Writers {
+		policies, err := w.ListForRoute(ctx, r.managedByValue(), route.Namespace, route.Name)
+		if err != nil {
+			return err
+		}
+		if len(policies) > 0 {
+			invokedWriters[name] = struct{}{}
+		}
+	}
+	return nil
 }
 
 // cleanupRunnable returns a manager.Runnable that waits for the cache to sync and then

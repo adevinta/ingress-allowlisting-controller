@@ -50,6 +50,9 @@ const (
 	// kubernetes.io/ingress.class value taken as ingress-nginx when no IngressClass of that name
 	// exists, as there is nothing else to read then.
 	nginxLegacyClass = "nginx"
+	// ingressDefaultClassAnnotation marks the default IngressClass. It is an annotation, not a
+	// label: a label lookup finds nothing, and every class-less Ingress then counts as nginx.
+	ingressDefaultClassAnnotation = "ingressclass.kubernetes.io/is-default-class"
 )
 
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;update
@@ -189,13 +192,20 @@ func (r *IngressReconciler) servedByNginx(ctx context.Context, ingress *netv1.In
 		className, legacy = value, true
 	} else {
 		classes := &netv1.IngressClassList{}
-		if err := r.APIReader.List(ctx, classes, client.MatchingLabels{"ingressclass.kubernetes.io/is-default-class": "true"}); err != nil {
+		if err := r.APIReader.List(ctx, classes); err != nil {
 			return false, err
 		}
-		if len(classes.Items) != 1 {
+		// The default class is marked with an annotation, not a label: filtered here.
+		var defaults []*netv1.IngressClass
+		for i := range classes.Items {
+			if classes.Items[i].Annotations[ingressDefaultClassAnnotation] == "true" {
+				defaults = append(defaults, &classes.Items[i])
+			}
+		}
+		if len(defaults) != 1 {
 			return true, nil // none or several: the class isn't determinable
 		}
-		className = classes.Items[0].Name
+		return r.isNginxClass(defaults[0]), nil
 	}
 	class := &netv1.IngressClass{}
 	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: className}, class); err != nil {
