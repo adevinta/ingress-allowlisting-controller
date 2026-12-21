@@ -263,6 +263,15 @@ paths, which allowed the route's CIDRs on every path of its hosts, including oth
 there, and a trailing `*` became a wildcard. Traefik is not affected: its Middleware runs on the
 route Traefik picked.
 
+### The first ALLOW policy of a Gateway
+
+Istio allows everything on a Gateway with no ALLOW policy, and denies every request none matches
+once one exists ([ALLOW-OR semantics](security.md#istio-allow-or-semantics)). So the **first**
+annotated route on a Gateway flips it: every other unannotated route on it, of any namespace, is
+then denied (403), though nothing about those routes changed. Annotate the other routes too, or
+give the Gateway its own allowlist policy from the start (the gateways chart sets one): it already
+denies unmatched requests, so there is no flip.
+
 ### Overlapping paths on one host
 
 Gateway API sends a request to one route: the most specific match (longest path prefix, then
