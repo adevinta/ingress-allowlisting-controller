@@ -187,9 +187,13 @@ namespace:
 - two rules of one route with different paths can get the same `{fnv32hex}`: it is a 32-bit hash,
   so two given path sets collide with a chance of 1 in 2³², and a route has at most 16 rules. Found
   on purpose, a collision takes about 2¹⁶ tries, but only the route's owner can write its paths.
-  The two rules then share one AP and, being the same route's, overwrite it in turn on every
-  reconcile: only one rule's paths are allowed at a time. Only that route is affected. A longer
-  hash would rename every AP with paths, so it stays.
+  The two rules then share one AP, written once per reconcile with the union of their paths —
+  which allows exactly what the separate APs did, since the rules share the route's CIDRs and
+  Istio ORs the `to` clauses. The same holds for one rule on two parentRefs to the same Gateway
+  with different listeners, whose APs share the name and are written once with the union of the
+  listeners' hostnames. Before, the two writes overwrote the AP in turn on every reconcile, and
+  each write started the next one, so the route wrote forever. A longer hash would rename every
+  AP with paths, so it stays.
 
 Apart from the last case, it takes two Gateways in the routes' namespace, or a route named like a
 path hash. Nothing is overwritten then: the first AP written keeps the name, and the other route or

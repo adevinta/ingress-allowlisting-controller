@@ -3,6 +3,7 @@ package writers
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	log "github.com/adevinta/go-log-toolkit"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -64,6 +65,13 @@ func (w *IstioL7Writer) policyTarget(routeNS, route, gwNS, gw string, paths []st
 // CopiesCIDRsPerRule implements CIDRsPerRuleWriter: Apply writes one AuthorizationPolicy per
 // HTTPRoute rule, each with the route's CIDRs.
 func (w *IstioL7Writer) CopiesCIDRsPerRule() {}
+
+// RulePolicyName implements RulePolicyNamer: the name of the policy Apply writes for a rule with
+// paths, the one the reconcile groups by.
+func (w *IstioL7Writer) RulePolicyName(route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway, paths []string) string {
+	t := w.policyTarget(route.Namespace, route.Name, gateway.Namespace, gateway.Name, paths)
+	return t.namespace + "/" + t.name
+}
 
 // RequiredPermissions returns the RBAC permissions needed by this writer.
 func (w *IstioL7Writer) RequiredPermissions() []Permission {
@@ -269,13 +277,38 @@ func (w *IstioL7Writer) policyTargetsForRoute(route *gatewayApiv1.HTTPRoute) []p
 		}
 		// granularity=rule (default): one AP per rule, none for a rule matching only by paths Istio
 		// can't express. When all rules are, one deny-all AP without paths (see UnsupportedPathFilter).
+		// Rules whose paths collide into one policy name share one AP: the reconcile writes each
+		// name once, with the union of the group's paths, so the group is expected here the same
+		// way, or the stale cleanup would delete the shared policy right after it is written.
 		unsupportedOnly := 0
+		groups := map[string][]string{} // policy name → the union of the group's paths
+		var groupOrder []string
 		for _, rule := range route.Spec.Rules {
 			if _, only := unsupportedPaths(rule.Matches); only {
 				unsupportedOnly++
 				continue
 			}
-			targets = append(targets, target(w.TranslatePaths(rule.Matches)))
+			paths := w.TranslatePaths(rule.Matches)
+			name := target(paths).name
+			got, ok := groups[name]
+			if !ok {
+				groups[name] = paths
+				groupOrder = append(groupOrder, name)
+				continue
+			}
+			if len(paths) == 0 {
+				got = nil // no path restriction is the widest
+			} else if len(got) != 0 {
+				for _, p := range paths {
+					if !slices.Contains(got, p) {
+						got = append(got, p)
+					}
+				}
+			}
+			groups[name] = got
+		}
+		for _, name := range groupOrder {
+			targets = append(targets, target(groups[name]))
 		}
 		if unsupportedOnly == len(route.Spec.Rules) {
 			targets = append(targets, target(nil))

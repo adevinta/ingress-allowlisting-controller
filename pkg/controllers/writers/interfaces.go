@@ -93,6 +93,18 @@ type CIDRsPerRuleWriter interface {
 	CopiesCIDRsPerRule()
 }
 
+// RulePolicyNamer is implemented by writers that name a rule's policy after its paths, such as
+// Istio. Two rules of one route, or one rule on two parentRefs to the same Gateway, can get the
+// same name, and two writes of one name would each trigger the next reconcile of the route, which
+// writes the other one back: the route would keep writing forever. The reconcile therefore asks
+// for the name, groups by it, and writes each name once, with the union of the group's paths and
+// hosts — which allows exactly what the separate policies did, since the rules share the route's
+// CIDRs and the layer ORs the to clauses.
+type RulePolicyNamer interface {
+	L7PolicyWriter
+	RulePolicyName(route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway, paths []string) string
+}
+
 // PathTranslator is an optional interface a writer can implement to control how HTTPRoute path
 // matches are translated into the enforcement-layer path strings passed to Apply.
 // Writers that don't implement this receive raw path values from match.Path.Value.
