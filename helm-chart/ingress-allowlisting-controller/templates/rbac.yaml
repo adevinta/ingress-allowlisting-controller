@@ -19,6 +19,10 @@ rules:
 - apiGroups: ["networking.k8s.io"]
   resources: ["ingresses"]
   verbs: ["list", "get", "update", "watch"]
+# The class of each Ingress, read uncached per reconcile.
+- apiGroups: ["networking.k8s.io"]
+  resources: ["ingressclasses"]
+  verbs: ["get", "list"]
 {{- end }}
 {{- if .Values.networkpolicy.enabled }}
 - apiGroups: ["networking.k8s.io"]

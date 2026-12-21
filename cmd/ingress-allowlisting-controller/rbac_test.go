@@ -266,6 +266,9 @@ func TestRequiredPermissionsFollowFeatures(t *testing.T) {
 		assert.Contains(t, all, writers.Permission{Group: "networking.k8s.io", Resource: "ingresses", Verb: verb})
 		assert.Contains(t, all, writers.Permission{Group: "ipam.adevinta.com", Resource: "cidrs", Verb: verb})
 	}
+	for _, verb := range []string{"get", "list"} {
+		assert.Contains(t, all, writers.Permission{Group: "networking.k8s.io", Resource: "ingressclasses", Verb: verb}, "the Ingress class, read per reconcile")
+	}
 	assert.Contains(t, all, writers.Permission{Group: "ipam.adevinta.com", Resource: "cidrs", Subresource: "status", Verb: "update"})
 	assert.Contains(t, all, writers.Permission{Group: "gateway.networking.k8s.io", Resource: "httproutes", Verb: "patch"}, "the Traefik writer patches routes")
 }

@@ -26,7 +26,9 @@ var extendedScheme = runtime.NewScheme()
 func newIngressReconciler(t *testing.T, k8sClient client.Client) *IngressReconciler {
 	t.Helper()
 	resolver := newTestCidrResolver(k8sClient)
-	return &IngressReconciler{Client: k8sClient, CidrResolver: resolver}
+	// In tests, APIReader uses the same fake client — no label-selector filtering, so the cache
+	// and API reader are equivalent.
+	return &IngressReconciler{Client: k8sClient, CidrResolver: resolver, APIReader: k8sClient}
 }
 
 // cases:

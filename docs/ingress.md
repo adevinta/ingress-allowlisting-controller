@@ -51,6 +51,28 @@ annotations:
   nginx.ingress.kubernetes.io/whitelist-source-range: "10.0.0.0/8,192.168.0.0/16"
 ```
 
+The controller checks that ingress-nginx actually serves an Ingress with an allowlist annotation,
+from its class: `spec.ingressClassName`, else the legacy `kubernetes.io/ingress.class` annotation,
+else the one default class. ingress-nginx is recognized from the IngressClass by itself: its
+`spec.controller` starts with `k8s.io/ingress-nginx` (the default, and the usual
+`k8s.io/ingress-nginx-<name>` of a second install), or it has the label
+`app.kubernetes.io/name: ingress-nginx`, which ingress-nginx's Helm chart and manifests set. F5's
+NGINX Ingress Controller (`nginx.org/ingress-controller`) uses other annotations and doesn't
+match. For an install recognized neither way, list its controller value in
+`--ingress-nginx-controllers`.
+
+An Ingress of another controller (ALB, Traefik, …) gets no whitelist annotation and an
+`AllowlistNotApplied` Warning Event: its controller would ignore the annotation, so the Ingress
+would look allowlisted while it is served to every client. An Ingress without an allowlist
+annotation is not checked and gets no Event.
+
+A legacy annotation value without an IngressClass of that name has only its name to go by: it
+counts as ingress-nginx only when it is `nginx`, ingress-nginx's default class, so `alb`, `gce`
+or `traefik` there is another controller. Where the class isn't determinable — no class is given
+and none is the default, or `spec.ingressClassName` names a class that doesn't exist — the
+annotation is written as before. The class is read per reconcile, uncached; the chart's
+`ingress.enabled` then also grants `get`/`list` on `ingressclasses`.
+
 The CIDR list is always sorted and deduplicated. Removing the allowlist annotation does **not**
 remove the whitelist annotation: the controller stops managing the Ingress, and the last list
 stays and no longer follows CIDRs changes. Remove or edit `whitelist-source-range` yourself. See
@@ -61,3 +83,4 @@ stays and no longer follows CIDRs changes. Remove or edit `whitelist-source-rang
 | Flag | Default | Description |
 |---|---|---|
 | `--ingress-support-enabled` | `false` | Enable Ingress support (chart: `ingress.enabled: true`). Off by default, like every other kind. |
+| `--ingress-nginx-controllers` | — | Extra IngressClass controller values served by ingress-nginx, for an install not recognized by itself; repeat or comma-separate (chart: `ingress.nginxControllers`). |

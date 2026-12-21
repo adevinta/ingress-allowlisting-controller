@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	netv1 "k8s.io/api/networking/v1"
@@ -12,6 +13,7 @@ import (
 
 	log "github.com/adevinta/go-log-toolkit"
 	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -26,9 +28,32 @@ type IngressReconciler struct {
 	client.Client
 	Scheme       *runtime.Scheme
 	CidrResolver resolvers.CidrResolver
+	// APIReader reads IngressClasses uncached: the class is resolved on each reconcile, and a
+	// cached read would start an informer for it.
+	APIReader client.Reader
+	// NginxControllers are extra spec.controller values of IngressClasses that ingress-nginx serves
+	// (--ingress-nginx-controllers), for an install that isNginxClass doesn't recognize by itself.
+	NginxControllers []string
 }
 
+// ingress-nginx is recognized from its IngressClass without configuration: its controller value
+// starts with nginxControllerPrefix (the default k8s.io/ingress-nginx, and the usual
+// k8s.io/ingress-nginx-<name> of a second install), or ingress-nginx's Helm chart and manifests
+// labelled it nginxNameLabel=ingress-nginx, whatever controller value the install chose. The
+// k8s.io domain belongs to the Kubernetes project: F5's NGINX Ingress Controller
+// (nginx.org/ingress-controller), which ignores the whitelist annotation, doesn't match.
+const (
+	nginxControllerPrefix = "k8s.io/ingress-nginx"
+	nginxNameLabel        = "app.kubernetes.io/name"
+	nginxName             = "ingress-nginx"
+	// nginxLegacyClass is ingress-nginx's default --ingress-class: the only legacy
+	// kubernetes.io/ingress.class value taken as ingress-nginx when no IngressClass of that name
+	// exists, as there is nothing else to read then.
+	nginxLegacyClass = "nginx"
+)
+
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch;update
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=ingressclasses,verbs=get;list
 
 func (r *IngressReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	log := log.DefaultLogger.WithContext(ctx).WithField("ingress", req.NamespacedName)
@@ -48,6 +73,27 @@ func (r *IngressReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ct
 	ingressMetadata = netV1Ingress.ObjectMeta
 
 	if !ingressMetadata.DeletionTimestamp.IsZero() { // ingress being deleted
+		return ctrl.Result{}, nil
+	}
+
+	// Only for an Ingress with an allowlist annotation: the others are no concern of this
+	// controller, and checking them would warn on every Ingress of another controller in the
+	// cluster, with an API read each. Without one, reconcileIngress returns below.
+	isNginx := true
+	if hasAllowlistAnnotation(r.CidrResolver.AnnotationPrefix, &netV1Ingress) {
+		var err error
+		if isNginx, err = r.servedByNginx(ctx, &netV1Ingress); err != nil {
+			return ctrl.Result{}, err
+		}
+	}
+	if !isNginx {
+		// Another controller serves this Ingress (ALB, Traefik, …) and ignores the nginx whitelist
+		// annotation: writing it would make the Ingress look allowlisted while it is served to
+		// every client. Left as it is, with an Event on the Ingress, like the Gateway reconciler
+		// reports a controller without a writer.
+		msg := "allowlist not applied: this Ingress is not served by ingress-nginx, whose whitelist annotation this controller writes; its controller would ignore it. If ingress-nginx does serve its class, add the class's spec.controller to --ingress-nginx-controllers"
+		log.Warnf("Ingress %s: %s", ingressMetadata.GetName(), msg)
+		r.CidrResolver.WarningEvent(&netV1Ingress, writers.AllowlistNotAppliedReason, "UpdateIngress", msg)
 		return ctrl.Result{}, nil
 	}
 
@@ -116,6 +162,60 @@ func (r *IngressReconciler) reconcileIngress(ctx context.Context, ingressMeta ne
 	ipCsv := strings.Join(allowedIps, ",")
 	ingressMeta.Annotations["nginx.ingress.kubernetes.io/whitelist-source-range"] = ipCsv
 	return ingressMeta, nil
+}
+
+// servedByNginx reports whether ingress is served by ingress-nginx, from its IngressClass: the
+// class name from spec.ingressClassName, the legacy kubernetes.io/ingress.class annotation, or the
+// one default class, which isNginxClass then judges. False says another controller serves it; the
+// whitelist annotation is theirs to ignore.
+//
+// A class named by the legacy annotation without an IngressClass object has only its name to go
+// by: it is ingress-nginx only when it is nginxLegacyClass, so "alb", "gce" or "traefik" there is
+// another controller. Otherwise undetermined — no class is given and none is the default, or
+// spec.ingressClassName names a class that doesn't exist — counts as nginx, today's behaviour, so
+// real nginx setups there get no Event noise. The reads go through APIReader (uncached, one GET or
+// LIST per reconcile): a cached read would start an IngressClass informer.
+func (r *IngressReconciler) servedByNginx(ctx context.Context, ingress *netv1.Ingress) (bool, error) {
+	if r.APIReader == nil {
+		// Not wired (in production SetupControllersWithManager always does): the class isn't
+		// determinable, today's behaviour.
+		return true, nil
+	}
+	className := ""
+	legacy := false
+	if ingress.Spec.IngressClassName != nil && *ingress.Spec.IngressClassName != "" {
+		className = *ingress.Spec.IngressClassName
+	} else if value := ingress.Annotations["kubernetes.io/ingress.class"]; value != "" {
+		className, legacy = value, true
+	} else {
+		classes := &netv1.IngressClassList{}
+		if err := r.APIReader.List(ctx, classes, client.MatchingLabels{"ingressclass.kubernetes.io/is-default-class": "true"}); err != nil {
+			return false, err
+		}
+		if len(classes.Items) != 1 {
+			return true, nil // none or several: the class isn't determinable
+		}
+		className = classes.Items[0].Name
+	}
+	class := &netv1.IngressClass{}
+	if err := r.APIReader.Get(ctx, client.ObjectKey{Name: className}, class); err != nil {
+		if client.IgnoreNotFound(err) != nil {
+			return false, err
+		}
+		if legacy {
+			return className == nginxLegacyClass, nil
+		}
+		return true, nil // spec.ingressClassName names a class that doesn't exist: undetermined
+	}
+	return r.isNginxClass(class), nil
+}
+
+// isNginxClass reports whether ingress-nginx serves class: by its controller value or its label
+// (see nginxControllerPrefix), or a controller value listed in NginxControllers.
+func (r *IngressReconciler) isNginxClass(class *netv1.IngressClass) bool {
+	return strings.HasPrefix(class.Spec.Controller, nginxControllerPrefix) ||
+		class.Labels[nginxNameLabel] == nginxName ||
+		slices.Contains(r.NginxControllers, class.Spec.Controller)
 }
 
 // +kubebuilder:rbac:groups=ipam.adevinta.com,resources=cidrs,verbs=get;list;watch

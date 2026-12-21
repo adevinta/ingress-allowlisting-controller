@@ -52,7 +52,7 @@ func TestAllowlistTooLargeKeepsTheLastState(t *testing.T) {
 			"nginx.ingress.kubernetes.io/whitelist-source-range": "192.0.2.0/24",
 		}}}
 		k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(ingress).Build()
-		reconciler := &IngressReconciler{Client: k8sClient, CidrResolver: resolvers.CidrResolver{Client: k8sClient, AnnotationPrefix: resolvers.DefaultPrefix}}
+		reconciler := newIngressReconciler(t, k8sClient)
 
 		_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(ingress)})
 		require.NoError(t, err)

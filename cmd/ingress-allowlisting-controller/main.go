@@ -76,6 +76,7 @@ func main() {
 	var httpHeadersEnabled bool
 	cidrSource := controllers.DefaultCIDRSourceOptions()
 	var allowlist stringListFlag
+	var ingressNginxControllers stringListFlag
 	flag.StringVar(&metricsAddr, "metrics-addr", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&logLevel, "log-level", "info", "Log level: panic, fatal, error, warn, info, debug or trace.")
 	flag.StringVar(&healthProbeAddr, "health-probe-bind-address", ":8081", "The address the /healthz and /readyz probe endpoints bind to. \"0\" disables them.")
@@ -115,6 +116,7 @@ func main() {
 	})
 	flagGroup("Ingress (nginx)", func() {
 		flag.BoolVar(&ingressSupportEnabled, "ingress-support-enabled", false, "Enable Ingress support for the controller")
+		flag.Var(&ingressNginxControllers, "ingress-nginx-controllers", "Extra IngressClass controller value (spec.controller) served by ingress-nginx; repeat the flag or comma-separate for several. Rarely needed: ingress-nginx is recognized by itself, from a controller value starting with k8s.io/ingress-nginx or the IngressClass label app.kubernetes.io/name=ingress-nginx. An annotated Ingress of a class not served by ingress-nginx gets no whitelist annotation and an AllowlistNotApplied Event.")
 	})
 	flagGroup("NetworkPolicy", func() {
 		flag.BoolVar(&networkPolicySupportEnabled, "networkpolicy-support-enabled", false, "Enable networkpolicy support for the controller")
@@ -230,15 +232,16 @@ func main() {
 	}
 
 	if err = controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{
-		IngressEnabled:       ingressSupportEnabled,
-		GatewayEnabled:       gatewaySupportEnabled,
-		NetworkPolicyEnabled: networkPolicySupportEnabled,
-		ServiceEnabled:       serviceSupportEnabled,
-		HTTPRouteEnabled:     httpRouteSupportEnabled,
-		HTTPHeadersEnabled:   httpHeadersEnabled,
-		AnnotationPrefix:     annotationPrefix,
-		CIDRSource:           cidrSource,
-		HTTPRouteSelector:    httpRouteSelector,
+		IngressEnabled:          ingressSupportEnabled,
+		IngressNginxControllers: ingressNginxControllers,
+		GatewayEnabled:          gatewaySupportEnabled,
+		NetworkPolicyEnabled:    networkPolicySupportEnabled,
+		ServiceEnabled:          serviceSupportEnabled,
+		HTTPRouteEnabled:        httpRouteSupportEnabled,
+		HTTPHeadersEnabled:      httpHeadersEnabled,
+		AnnotationPrefix:        annotationPrefix,
+		CIDRSource:              cidrSource,
+		HTTPRouteSelector:       httpRouteSelector,
 	}); err != nil {
 		setupLog.Fatal(err, "unable to setup controllers")
 	}
@@ -417,6 +420,9 @@ func requiredPermissions(f rbacFeatures, l4Writers writers.L4WriterRegistry, l7W
 	if f.ingress {
 		perms = append(perms, watched("networking.k8s.io", "ingresses")...)
 		perms = append(perms, writers.Permissions("networking.k8s.io", "ingresses", "update")...)
+		// The class of each Ingress, read uncached per reconcile: a cached read would start an
+		// informer for it. The default class is found with a list over the is-default-class label.
+		perms = append(perms, writers.Permissions("networking.k8s.io", "ingressclasses", "get", "list")...)
 	}
 	if f.gateway {
 		perms = append(perms, watched("gateway.networking.k8s.io", "gateways", "gatewayclasses")...)
