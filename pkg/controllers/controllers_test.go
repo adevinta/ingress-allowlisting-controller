@@ -247,7 +247,9 @@ func TestCIDRsControllerTriggersIngressReconciliation(t *testing.T) {
 		Metrics: metricsserver.Options{BindAddress: "0"},
 	})
 	require.NoError(t, err)
-	require.NoError(t, controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{IngressEnabled: true, HTTPHeadersEnabled: true, NamePrefix: t.Name(), AnnotationPrefix: "ipam.example.com"}))
+	// APIReader: the Ingress reconciler reads the IngressClass uncached, and the manager's API
+	// reader points at the empty rest.Config here, not at the fake client.
+	require.NoError(t, controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{IngressEnabled: true, HTTPHeadersEnabled: true, NamePrefix: t.Name(), AnnotationPrefix: "ipam.example.com", APIReader: k8sClient}))
 
 	go func() {
 		require.NoError(t, mgr.Start(context.Background()))
@@ -320,7 +322,9 @@ func TestClusterCIDRsControllerTriggersIngressReconciliation(t *testing.T) {
 		Metrics: metricsserver.Options{BindAddress: "0"},
 	})
 	require.NoError(t, err)
-	require.NoError(t, controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{IngressEnabled: true, HTTPHeadersEnabled: true, NamePrefix: t.Name(), AnnotationPrefix: "custom.example.com"}))
+	// APIReader: the Ingress reconciler reads the IngressClass uncached, and the manager's API
+	// reader points at the empty rest.Config here, not at the fake client.
+	require.NoError(t, controllers.SetupControllersWithManager(mgr, controllers.SetupOptions{IngressEnabled: true, HTTPHeadersEnabled: true, NamePrefix: t.Name(), AnnotationPrefix: "custom.example.com", APIReader: k8sClient}))
 
 	go func() {
 		require.NoError(t, mgr.Start(context.Background()))

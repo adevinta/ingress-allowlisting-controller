@@ -129,6 +129,13 @@ type SetupOptions struct {
 	// HTTPRouteSelector is --httproute-label-selector, the HTTPRoutes the cache holds; nil means
 	// every route. The routes read from the API are filtered by it too.
 	HTTPRouteSelector labels.Selector
+	// APIReader reads uncached (the Ingress reconciler reads the IngressClass with it). nil means
+	// the manager's API reader. A test manager's one points at its empty rest.Config, so tests
+	// with a fake client pass it here.
+	APIReader client.Reader
+	// IngressNginxControllers is --ingress-nginx-controllers, extra IngressClass controller values
+	// ingress-nginx serves, for an install that isn't recognized by itself.
+	IngressNginxControllers []string
 }
 
 func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
@@ -146,10 +153,16 @@ func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
 	}
 
 	if opts.IngressEnabled {
+		apiReader := opts.APIReader
+		if apiReader == nil {
+			apiReader = mgr.GetAPIReader()
+		}
 		if err := (&IngressReconciler{
-			Client:       mgr.GetClient(),
-			Scheme:       mgr.GetScheme(),
-			CidrResolver: cidrResolver,
+			Client:           mgr.GetClient(),
+			Scheme:           mgr.GetScheme(),
+			CidrResolver:     cidrResolver,
+			APIReader:        apiReader,
+			NginxControllers: opts.IngressNginxControllers,
 		}).SetupWithManager(mgr, opts.NamePrefix); err != nil {
 			return &setupError{error: err, controllerType: "Ingress"}
 		}

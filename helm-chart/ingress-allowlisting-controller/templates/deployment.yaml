@@ -53,6 +53,9 @@ spec:
         args:
 {{- if .Values.ingress.enabled }}
         - "--ingress-support-enabled"
+{{- with .Values.ingress.nginxControllers }}
+        - "--ingress-nginx-controllers={{ join "," . }}"
+{{- end }}
 {{- end }}
 {{- if .Values.gateway.enabled }}
         - "--gateway-support-enabled"

@@ -65,6 +65,10 @@ vpa:
 # reconciles CIDRs and ClusterCIDRs, and warns at startup. Enable the ones you use.
 ingress:
   enabled: false
+  # Extra IngressClass controller values served by ingress-nginx (--ingress-nginx-controllers).
+  # Rarely needed: ingress-nginx is recognized by itself, from a controller value starting with
+  # k8s.io/ingress-nginx or the IngressClass label app.kubernetes.io/name=ingress-nginx.
+  nginxControllers: []
 
 gateway:
   enabled: false
