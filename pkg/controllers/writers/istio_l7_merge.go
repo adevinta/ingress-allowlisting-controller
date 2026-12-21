@@ -300,6 +300,36 @@ func (w *IstioL7Writer) ListMerged(ctx context.Context, managedBy string, gatewa
 	return result, nil
 }
 
+// ListAllMerged implements MergeableL7PolicyWriter: every merged policy of this writer, on all
+// Gateways, from the cache.
+func (w *IstioL7Writer) ListAllMerged(ctx context.Context, managedBy string) ([]client.Object, error) {
+	list := &istiosecurityv1.AuthorizationPolicyList{}
+	opts := append(managedByUs(w.annotationPrefix, managedBy),
+		client.MatchingLabels{OwnerNamespaceLabel(w.annotationPrefix): MergedOwnerNamespace})
+	if err := w.client.List(ctx, list, opts...); err != nil {
+		return nil, err
+	}
+	var result []client.Object
+	for _, item := range keepKinds(list.Items, w.annotationPrefix, OwnerKindMerged) {
+		result = append(result, item)
+	}
+	return result, nil
+}
+
+// MergedTargetGateway implements MergeableL7PolicyWriter: the Gateway the merged policy targets.
+func (w *IstioL7Writer) MergedTargetGateway(obj client.Object) (gwNamespace, gwName string, ok bool) {
+	policy, isPolicy := obj.(*istiosecurityv1.AuthorizationPolicy)
+	if !isPolicy {
+		return "", "", false
+	}
+	for _, ref := range policy.Spec.TargetRefs {
+		if ref.GetGroup() == gatewayApiv1.GroupName && ref.GetKind() == "Gateway" {
+			return policy.Namespace, ref.GetName(), true
+		}
+	}
+	return "", "", false
+}
+
 // DeleteMerged removes the merged AuthorizationPolicy of the gateway for the given merge key.
 // An AP with that name that is not the merged policy of this group, or serves another Gateway, is
 // left untouched.

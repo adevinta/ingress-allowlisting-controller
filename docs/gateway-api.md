@@ -352,7 +352,9 @@ different `--annotation-prefix` (the prefix is part of the hash). Each lives as 
 the group point to its Gateway: the startup cleanup deletes a Gateway's merged AP once none do,
 even if the key is still used on another Gateway. A route that leaves the group, by a new key, by being
 deleted, or while it is being deleted (finalizers), is taken out at once: the group's other
-members rebuild the merged AP without it, and the last one leaving deletes it.
+members rebuild the merged AP without it, and the last one leaving deletes it — on the leaving
+route's own next reconcile, so a member that changes its key or moves to another Gateway takes
+the old AP with it, without waiting for a restart.
 
 > **A route annotated for two instances** (under both prefixes) gets an Istio AP from each, and
 > Istio combines ALLOW policies with OR: the route allows the union of both allowlists. Annotate a

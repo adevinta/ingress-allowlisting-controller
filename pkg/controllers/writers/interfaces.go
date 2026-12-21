@@ -82,6 +82,12 @@ type MergeableL7PolicyWriter interface {
 	// ListMerged returns the merged policies that can serve gateway: those in its namespace. It runs
 	// on each reconcile of a route without a merge key, so it must not list every managed policy.
 	ListMerged(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error)
+	// ListAllMerged returns every merged policy of the writer, on all Gateways. It runs on each
+	// reconcile with an allowlist annotation, so it lists from the cache, by labels.
+	ListAllMerged(ctx context.Context, managedBy string) ([]client.Object, error)
+	// MergedTargetGateway returns the Gateway that the merged policy obj targets, ok false when it
+	// has no Gateway target.
+	MergedTargetGateway(obj client.Object) (gwNamespace, gwName string, ok bool)
 	// ServesGateway reports whether obj, a merged policy from ListMerged, is the one of gateway.
 	ServesGateway(obj client.Object, gateway *gatewayApiv1.Gateway) bool
 }
