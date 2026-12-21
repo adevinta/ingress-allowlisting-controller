@@ -230,6 +230,12 @@ newly attached to gets the deny-all address even when the route's other Gateways
 APs. The kept APs stay even when the rules' paths change. `granularity: host` writes one AP, so only the allowlist limit applies. Real routes are far
 below it: a few rules and a few hundred CIDRs.
 
+The limit is per route, so it does not bound what a Gateway **accumulates**: every accepted route
+adds its own up-to-50,000 CIDRs to the APs in the Gateway's namespace, all of which reach etcd,
+the controller's cache, and the config pushed to the Gateway's proxies. What bounds the total is
+how many routes a namespace may create — RBAC and quotas count objects, not bytes. Keep large
+allowlists off shared Gateways.
+
 ### Path matches
 
 With `granularity: rule`, each rule's path matches become the paths of its AP:
