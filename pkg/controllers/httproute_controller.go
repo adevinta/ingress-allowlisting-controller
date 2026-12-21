@@ -181,6 +181,57 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	// pathWarned: the PathNotSupported Event is recorded once per reconcile, not per Gateway.
 	pathWarned := false
 
+	// pendingPolicies collects the policies of writers that name them after their paths
+	// (RulePolicyNamer, Istio), keyed by policy name, to write each name once after the parentRef
+	// loop. Two rules of one route, or one rule on two parentRefs to the same Gateway with
+	// different listeners, can get the same name, and two writes of one name would each trigger
+	// the next reconcile of the route, which writes the other one back: the route would keep
+	// writing forever (see writers/policy_names.go). The policy of a name holds the union of its
+	// group's hosts and paths, which allows exactly what the separate policies did, since the
+	// rules share the route's CIDRs and Istio ORs the to clauses. Paths nil means no path
+	// restriction, which is the widest, so one member without paths makes the whole group's nil.
+	type pendingPolicy struct {
+		writer  writers.L7PolicyWriter
+		gateway *gatewayApiv1.Gateway
+		cidrs   []string
+		hosts   []string
+		paths   []string
+	}
+	pending := map[string]*pendingPolicy{}
+	var pendingOrder []string
+	queue := func(name string, add *pendingPolicy) {
+		got, ok := pending[name]
+		if !ok {
+			pending[name] = add
+			pendingOrder = append(pendingOrder, name)
+			return
+		}
+		for _, h := range add.hosts {
+			if !slices.Contains(got.hosts, h) {
+				got.hosts = append(got.hosts, h)
+			}
+		}
+		if add.paths == nil {
+			got.paths = nil
+		} else if got.paths != nil {
+			for _, path := range add.paths {
+				if !slices.Contains(got.paths, path) {
+					got.paths = append(got.paths, path)
+				}
+			}
+		}
+	}
+	flush := func() error {
+		for _, name := range pendingOrder {
+			p := pending[name]
+			if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, p.writer.Apply(ctx, r.Scheme, &httproute, p.gateway, p.cidrs, p.hosts, p.paths)); err != nil {
+				return err
+			}
+			log.Debugf("policy created/updated for HTTPRoute %s → gateway %s/%s", httproute.GetName(), p.gateway.Namespace, p.gateway.Name)
+		}
+		return nil
+	}
+
 	for _, ref := range parentRefs {
 		gatewayNS := httproute.Namespace
 		if ref.Namespace != nil {
@@ -298,14 +349,16 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			}
 		}
 
+		namer, queuesByName := writer.(writers.RulePolicyNamer)
 		switch granularity {
 		case writers.GranularityHost:
 			// One policy per route, host-matched, no path restriction.
-			if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
+			if queuesByName {
+				queue(namer.RulePolicyName(&httproute, gateway, nil), &pendingPolicy{writer, gateway, allowedIps, hostnames, nil})
+			} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
 				return ctrl.Result{}, err
 			}
 			addRules(nil)
-			log.Debugf("policy (host) created/updated for HTTPRoute %s → gateway %s/%s", httproute.GetName(), gateway.Namespace, gateway.Name)
 		default:
 			// granularity=rule (default): one policy per HTTPRoute rule. A writer that can't
 			// express some paths gets none for a rule matching only by them: a policy without
@@ -324,17 +377,21 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 						continue
 					}
 				}
-				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, paths)); err != nil {
+				if queuesByName {
+					queue(namer.RulePolicyName(&httproute, gateway, paths), &pendingPolicy{writer, gateway, allowedIps, hostnames, paths})
+				} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, paths)); err != nil {
 					return ctrl.Result{}, err
 				}
 				addRules(paths)
-				log.Debugf("policy (rule) created/updated for HTTPRoute %s rule %d → gateway %s/%s", httproute.GetName(), ruleIdx, gateway.Namespace, gateway.Name)
 			}
 			// Only such rules: no policy at all would leave the Gateway without an ALLOW policy
 			// if it is the only route, and Istio then allows every request. A deny-all one closes
 			// them (see docs/security.md#istio-allow-or-semantics).
 			if unsupportedOnly > 0 && unsupportedOnly == len(rulePaths) {
-				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, []string{resolvers.DenyAllCIDR}, hostnames, nil)); err != nil {
+				denyAll := []string{resolvers.DenyAllCIDR}
+				if queuesByName {
+					queue(namer.RulePolicyName(&httproute, gateway, nil), &pendingPolicy{writer, gateway, denyAll, hostnames, nil})
+				} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, denyAll, hostnames, nil)); err != nil {
 					return ctrl.Result{}, err
 				}
 			}
@@ -346,17 +403,25 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			}
 			// Fallback: HTTPRoute with no rules — single policy, no path restriction.
 			if len(rulePaths) == 0 {
-				if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
+				if queuesByName {
+					queue(namer.RulePolicyName(&httproute, gateway, nil), &pendingPolicy{writer, gateway, allowedIps, hostnames, nil})
+				} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
 					return ctrl.Result{}, err
 				}
 				addRules(nil)
-				log.Debugf("policy (rule/fallback) created/updated for HTTPRoute %s → gateway %s/%s", httproute.GetName(), gateway.Namespace, gateway.Name)
 			}
 		}
 		invokedWriters[controllerName] = struct{}{}
 		if check.reporter != nil {
 			overlaps = append(overlaps, check)
 		}
+	}
+
+	// Each policy name once, with the union of its group's hosts and paths (pendingPolicies).
+	// Nothing queued anything in merge mode, and the cleanups after this judge the route by its
+	// policies, so the flush goes first.
+	if err := flush(); err != nil {
+		return ctrl.Result{}, err
 	}
 
 	// A route in a merge group is in the merged policies now: its own policies, from before it
