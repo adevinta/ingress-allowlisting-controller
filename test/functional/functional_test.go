@@ -14,11 +14,14 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
 
 	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers"
@@ -289,12 +292,72 @@ func createNamespace(t *testing.T, ctx context.Context, c client.Client, run, na
 			t.Logf("KEEP is set: namespace %s was kept; delete it with make functional-clean IAC_RUN=%s", name, run)
 			return
 		}
+		clearWorkloads(t, context.Background(), c, name)
 		if err := c.Delete(context.Background(), ns); client.IgnoreNotFound(err) != nil {
 			t.Errorf("deleting namespace %s: %v (delete it with make functional-clean IAC_RUN=%s)", name, err, run)
 			return
 		}
 		t.Logf("deleted namespace %s", name)
 	})
+}
+
+// clearWorkloads deletes the Gateways and Deployments of the namespace and waits for its Pods to
+// go, so that the namespace itself can be deleted. The Gateways go first: Istio's gateway
+// controller gives each Gateway a proxy Deployment (its Pods are not fiaas ones), and a cluster
+// policy such as Kyverno's reject-namespace-deletion-when-pod-exists then refuses to delete the
+// namespace while they are still there. It never fails the test: the namespace deletion below
+// reports it, and make functional-clean IAC_RUN=<run> is the fallback.
+func clearWorkloads(t *testing.T, ctx context.Context, c client.Client, namespace string) {
+	t.Helper()
+	for _, deleteAll := range []struct {
+		kind string
+		list client.ObjectList
+	}{
+		{"Gateway", &gatewayApiv1.GatewayList{}},
+		{"Deployment", &appsv1.DeploymentList{}},
+	} {
+		if err := c.List(ctx, deleteAll.list, client.InNamespace(namespace)); err != nil {
+			t.Logf("listing %ss of %s: %v", deleteAll.kind, namespace, err)
+			return
+		}
+		for _, obj := range objectsOf(deleteAll.list) {
+			if err := c.Delete(ctx, obj); client.IgnoreNotFound(err) != nil {
+				t.Logf("deleting a %s of %s: %v", deleteAll.kind, namespace, err)
+				return
+			}
+		}
+	}
+	for i := 0; i < 30; i++ {
+		var pods v1.PodList
+		if err := c.List(ctx, &pods, client.InNamespace(namespace)); err != nil {
+			t.Logf("listing Pods of %s: %v", namespace, err)
+			return
+		}
+		if len(pods.Items) == 0 {
+			return
+		}
+		time.Sleep(2 * time.Second)
+	}
+	t.Logf("Pods of %s are still there after a minute: the namespace deletion may be denied", namespace)
+}
+
+// objectsOf returns the items of an ObjectList as Objects, without a copy.
+func objectsOf(list client.ObjectList) []client.Object {
+	switch items := list.(type) {
+	case *gatewayApiv1.GatewayList:
+		out := make([]client.Object, len(items.Items))
+		for i := range items.Items {
+			out[i] = &items.Items[i]
+		}
+		return out
+	case *appsv1.DeploymentList:
+		out := make([]client.Object, len(items.Items))
+		for i := range items.Items {
+			out[i] = &items.Items[i]
+		}
+		return out
+	}
+	return nil
 }
 
 func randomSuffix() string {

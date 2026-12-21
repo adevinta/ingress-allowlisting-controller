@@ -112,10 +112,17 @@ functional-apply-delay:
 	go test -tags functional ./test/functional/ -run TestApplyDelay -v -count=1 -timeout 30m
 
 # Delete namespaces left behind by interrupted or KEEP=1 functional runs: all runs, or only the
-# run IAC_RUN=<id> (the <id> of iac-functional-<id>-a), e.g. while another run is going on.
+# run IAC_RUN=<id> (the <id> of iac-functional-<id>-a), e.g. while another run is going on. The
+# Gateways go first: Istio gives each one a proxy Deployment, and a cluster policy (Kyverno)
+# refuses to delete a namespace that still contains non-fiaas Pods.
 functional-clean:
 	@ctx="$${IAC_CONTEXT:-$$(kubectl config current-context)}"; \
 	echo "context: $$ctx"; \
+	ns=$$(kubectl --context "$$ctx" get namespace -l "iac-functional=true$${IAC_RUN:+,iac-functional-run=$$IAC_RUN}" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}'); \
+	for n in $$ns; do \
+		kubectl --context "$$ctx" delete -n $$n gateway --all --wait=false; \
+		kubectl --context "$$ctx" delete -n $$n deployment --all --wait=false; \
+	done; \
 	kubectl --context "$$ctx" delete namespace -l "iac-functional=true$${IAC_RUN:+,iac-functional-run=$$IAC_RUN}" --wait=false
 
 # find or download controller-gen
