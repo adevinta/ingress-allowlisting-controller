@@ -86,13 +86,30 @@ checks:
 				if i == j || (!broad.Mine && !narrow.Mine) {
 					continue
 				}
-				bypasses, ok := broad.Bypasses(narrow, budget)
+				// A pair with a policy of another namespace is compared by hosts and paths only:
+				// whether its CIDRs contain each other must not show in the warning, or the route's
+				// owner could probe the other namespace's allowlist by changing their own. The
+				// result is therefore the same whatever the CIDRs are, and says paths overlap.
+				foreign := (!broad.Mine && !broad.SameNamespace) || (!narrow.Mine && !narrow.SameNamespace)
+				// The route's own deny-all policy opens nothing, as Bypasses says for any pair. Only
+				// the route's own side is looked at: the other namespace's CIDRs must not matter.
+				var bypasses, ok bool
+				if foreign {
+					bypasses, ok = (!broad.Mine || !writers.OpensNothing(broad.AllowRule)) && writers.HostsAndPathsOverlap(broad, narrow), true
+				} else {
+					bypasses, ok = broad.Bypasses(narrow, budget)
+				}
 				if !ok {
 					log.DefaultLogger.WithContext(ctx).Debugf("overlap check of HTTPRoute %s/%s stopped: more than %d prefix lookups or %d parsed CIDRs, or the reconcile ended; %d overlaps found so far", route.Namespace, route.Name, overlapLookups, overlapParsedCIDRs, len(notes))
 					break checks
 				}
 				if bypasses {
 					notes = append(notes, overlapNote(broad.AllowRule, narrow.AllowRule, check.gateway))
+					if foreign {
+						// The Event on the route says nothing of the other namespace's policy; the
+						// log, which only operators read, keeps the full detail.
+						log.DefaultLogger.WithContext(ctx).Debugf("overlap check of HTTPRoute %s/%s, full detail: %s", route.Namespace, route.Name, foreignOverlapDetail(broad.AllowRule, narrow.AllowRule, check.gateway))
+					}
 				}
 			}
 		}
@@ -111,8 +128,21 @@ checks:
 	r.CidrResolver.WarningEvent(route, overlappingPoliciesReason, "WritePolicy", msg)
 }
 
-// overlapNote says, from the route's side, which policy opens which paths to more CIDRs.
+// overlapNote says, from the route's side, which policy opens which paths to more CIDRs. For a
+// policy of another namespace it names nothing of it — not its name, hosts or paths: the Event is
+// readable by the route's owner, and the pair isn't compared by CIDRs (see the call above), so the
+// note only says the paths overlap. The full detail is in the controller log, at debug level
+// (foreignOverlapDetail).
 func overlapNote(broad, narrow writers.AllowRule, gateway *gatewayApiv1.Gateway) string {
+	foreign := func(r writers.AllowRule) bool { return !r.Mine && !r.SameNamespace }
+	if foreign(broad) || foreign(narrow) {
+		own, direction := narrow, "that policy's CIDRs reach them too"
+		if !narrow.Mine {
+			own, direction = broad, "this route's CIDRs reach them too"
+		}
+		where := fmt.Sprintf("paths %s on %s (gateway %s/%s)", listOrAll(own.Paths, "all"), listOrAll(own.Hosts, "all hosts"), gateway.Namespace, gateway.Name)
+		return fmt.Sprintf("%s of this route overlap paths of another namespace's AuthorizationPolicy on this gateway: Istio serves a request when any ALLOW policy matches, so %s", where, direction)
+	}
 	where := fmt.Sprintf("paths %s on %s (gateway %s/%s)", listOrAll(narrow.Paths, "all"), listOrAll(narrow.Hosts, "all hosts"), gateway.Namespace, gateway.Name)
 	switch {
 	case narrow.Mine && broad.Mine:
@@ -122,6 +152,21 @@ func overlapNote(broad, narrow writers.AllowRule, gateway *gatewayApiv1.Gateway)
 	default:
 		return fmt.Sprintf("this route's policy also opens %s of AuthorizationPolicy %s to CIDRs outside that policy's allowlist", where, narrow.Policy)
 	}
+}
+
+// foreignOverlapDetail names both policies of a pair with another namespace's policy, with their
+// hosts and paths, for the controller log only. It says nothing of CIDRs: the pair isn't compared
+// by them.
+func foreignOverlapDetail(broad, narrow writers.AllowRule, gateway *gatewayApiv1.Gateway) string {
+	side := func(r writers.AllowRule) string {
+		// The rules this reconcile wrote have no policy name: they may not be in the cache yet.
+		name := "AuthorizationPolicy " + r.Policy
+		if r.Policy == "" {
+			name = "this route's policy"
+		}
+		return fmt.Sprintf("%s (paths %s on %s)", name, listOrAll(r.Paths, "all"), listOrAll(r.Hosts, "all hosts"))
+	}
+	return fmt.Sprintf("on gateway %s/%s, %s matches requests of %s; CIDRs not compared, one policy is of another namespace", gateway.Namespace, gateway.Name, side(broad), side(narrow))
 }
 
 // listOrAll lists values, or says all when there are none. It lists at most maxOverlapValues and

@@ -302,6 +302,14 @@ ALLOW policies) are not checked. The check only warns, so its work is limited: w
 allowlists on one Gateway it can stop early, with a debug line in the log
 (`overlap check of HTTPRoute … stopped`), and then warns only about what it found by then.
 
+When the other policy belongs to a route of **another namespace**, the Event names nothing of it —
+not its name, hosts or paths — so the route's owner learns nothing about other namespaces'
+policies. That pair is also compared by hosts and paths only, not by CIDRs: whether the warning
+appears says nothing about anyone's allowlist, so it can't be used to probe one. A deny-all
+policy of the route itself is not warned about, as it opens nothing. The full detail, both
+policies with their hosts and paths, is in the controller log at debug level, which only operators
+read.
+
 What to do instead:
 
 - **A hostname per audience**: `shop.example.com` for everyone, `admin.shop.example.com` for the
