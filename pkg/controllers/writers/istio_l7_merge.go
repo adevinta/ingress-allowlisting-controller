@@ -284,22 +284,6 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 	return err
 }
 
-// ListMerged implements MergeableL7PolicyWriter.
-func (w *IstioL7Writer) ListMerged(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error) {
-	list := &istiosecurityv1.AuthorizationPolicyList{}
-	opts := append(managedByUs(w.annotationPrefix, managedBy),
-		client.MatchingLabels{OwnerNamespaceLabel(w.annotationPrefix): MergedOwnerNamespace},
-		client.InNamespace(gateway.Namespace))
-	if err := w.client.List(ctx, list, opts...); err != nil {
-		return nil, err
-	}
-	var result []client.Object
-	for _, item := range keepKinds(list.Items, w.annotationPrefix, OwnerKindMerged) {
-		result = append(result, item)
-	}
-	return result, nil
-}
-
 // ListAllMerged implements MergeableL7PolicyWriter: every merged policy of this writer, on all
 // Gateways, from the cache.
 func (w *IstioL7Writer) ListAllMerged(ctx context.Context, managedBy string) ([]client.Object, error) {
@@ -345,14 +329,9 @@ func (w *IstioL7Writer) DeleteMerged(ctx context.Context, gateway *gatewayApiv1.
 	return deleteIfOurs(ctx, w.client, policy, ours, "AuthorizationPolicy", what)
 }
 
-// ServesGateway reports whether obj, a merged AuthorizationPolicy, is the one of gateway: only its
-// targetRefs say so for sure. Merged policies are listed by their labels, which name the merge key
-// but not the Gateway, so the policies of a key used on several Gateways look alike.
-func (w *IstioL7Writer) ServesGateway(obj client.Object, gateway *gatewayApiv1.Gateway) bool {
-	policy, ok := obj.(*istiosecurityv1.AuthorizationPolicy)
-	return ok && servesGateway(policy, gateway)
-}
-
+// servesGateway reports whether policy is one of gateway: only its targetRefs say so for sure. The
+// labels name the owner (a route, or a merge key) but not the Gateway, so the policies of a key
+// used on several Gateways look alike.
 func servesGateway(policy *istiosecurityv1.AuthorizationPolicy, gateway *gatewayApiv1.Gateway) bool {
 	if policy.Namespace != gateway.Namespace {
 		return false

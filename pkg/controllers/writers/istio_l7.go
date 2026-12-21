@@ -73,20 +73,21 @@ func (w *IstioL7Writer) RulePolicyName(route *gatewayApiv1.HTTPRoute, gateway *g
 	return t.namespace + "/" + t.name
 }
 
-// HasRoutePolicyForGateway implements RoutePolicyForGatewayChecker: whether one of the route's
-// per-route policies targets gateway. The policies are listed by their owner labels, from the
-// cache; each one's Gateway targetRef says which Gateway it was written for.
-func (w *IstioL7Writer) HasRoutePolicyForGateway(ctx context.Context, managedBy string, route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway) (bool, error) {
+// RoutePoliciesForGateway implements RoutePolicyForGatewayChecker: the route's per-route policies
+// that target gateway. The policies are listed by their owner labels, from the cache; each one's
+// Gateway targetRef says which Gateway it was written for.
+func (w *IstioL7Writer) RoutePoliciesForGateway(ctx context.Context, managedBy string, route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway) ([]client.Object, error) {
 	policies, err := w.ListForRoute(ctx, managedBy, route.Namespace, route.Name)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	var result []client.Object
 	for _, obj := range policies {
 		if policy, ok := obj.(*istiosecurityv1.AuthorizationPolicy); ok && servesGateway(policy, gateway) {
-			return true, nil
+			result = append(result, obj)
 		}
 	}
-	return false, nil
+	return result, nil
 }
 
 // RequiredPermissions returns the RBAC permissions needed by this writer.

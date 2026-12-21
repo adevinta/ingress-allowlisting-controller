@@ -137,14 +137,13 @@ func policyCIDRsOfGateway(t *testing.T, c client.Client, ns, gw string) []string
 	return cidrs
 }
 
-// TestCIDRsPerRuleLimitJudgedPerGateway verifies that the rules × CIDRs limit is judged per
-// Gateway: a Gateway the route already has policies for keeps their last CIDRs, while a Gateway
-// the route is newly attached to gets the deny-all address. Before, any policy of the route on
-// any Gateway counted, so the new parentRef got no policy at all.
-func TestCIDRsPerRuleLimitJudgedPerGateway(t *testing.T) {
+// overLimitRoute sets up an Istio route with 4 path rules on the Gateway gw, reconciled once with
+// one CIDR, and then grows its allowlist over the rules × CIDRs limit. change, when not nil, edits
+// the route before the second reconcile. It returns the client after that reconcile.
+func overLimitRoute(t *testing.T, change func(*gatewayApiv1.HTTPRoute)) client.Client {
+	t.Helper()
 	ctx := context.Background()
 	const rules = 4
-	over := distinctCIDRs(resolvers.MaxAllowlistCIDRs/rules + 1)
 	route := withPathRules(allowlistedRoute("app", "ns", parentRef("gw", "ns")), "/a", "/b", "/c", "/d")
 	c := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(
 		route, newTestGateway("gw", "ns", "istio"), newTestGateway("gw2", "ns", "istio"),
@@ -157,19 +156,55 @@ func TestCIDRsPerRuleLimitJudgedPerGateway(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, policyCIDRsOfGateway(t, c, "ns", "gw"), rules, "precondition: policies on gw")
 
-	// The allowlist grows over the limit, and the route is attached to a second Gateway.
 	stored := localnet("ns")
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(stored), stored))
-	stored.Status.CIDRs = over
+	stored.Status.CIDRs = distinctCIDRs(resolvers.MaxAllowlistCIDRs/rules + 1)
 	require.NoError(t, c.Status().Update(ctx, stored))
-	route = &gatewayApiv1.HTTPRoute{}
-	require.NoError(t, c.Get(ctx, req.NamespacedName, route))
-	route.Spec.ParentRefs = append(route.Spec.ParentRefs, parentRef("gw2", "ns"))
-	require.NoError(t, c.Update(ctx, route))
+	if change != nil {
+		route = &gatewayApiv1.HTTPRoute{}
+		require.NoError(t, c.Get(ctx, req.NamespacedName, route))
+		change(route)
+		require.NoError(t, c.Update(ctx, route))
+	}
 	recordedEvents(t, r.CidrResolver) // only the Events of the next reconcile
 	_, err = r.Reconcile(ctx, req)
 	require.NoError(t, err)
+	return c
+}
 
-	assert.Equal(t, slices.Repeat([]string{"192.0.2.0/24"}, rules), policyCIDRsOfGateway(t, c, "ns", "gw"), "gw keeps its last CIDRs")
-	assert.Equal(t, slices.Repeat([]string{resolvers.DenyAllCIDR}, rules), policyCIDRsOfGateway(t, c, "ns", "gw2"), "gw2 gets deny-all")
+// TestCIDRsPerRuleLimitJudgedPerGateway verifies that the rules × CIDRs limit is judged per
+// Gateway: a Gateway the route already has policies for keeps their last CIDRs, while a Gateway
+// the route is newly attached to gets the deny-all address. Before, any policy of the route on
+// any Gateway counted, so the new parentRef got no policy at all. In both orders of the
+// parentRefs: the deny-all address of the new Gateway must not reach the next one.
+func TestCIDRsPerRuleLimitJudgedPerGateway(t *testing.T) {
+	const rules = 4
+	for name, newFirst := range map[string]bool{"new Gateway last": false, "new Gateway first": true} {
+		t.Run(name, func(t *testing.T) {
+			c := overLimitRoute(t, func(route *gatewayApiv1.HTTPRoute) {
+				if newFirst {
+					route.Spec.ParentRefs = append([]gatewayApiv1.ParentReference{parentRef("gw2", "ns")}, route.Spec.ParentRefs...)
+				} else {
+					route.Spec.ParentRefs = append(route.Spec.ParentRefs, parentRef("gw2", "ns"))
+				}
+			})
+
+			assert.Equal(t, slices.Repeat([]string{"192.0.2.0/24"}, rules), policyCIDRsOfGateway(t, c, "ns", "gw"), "gw keeps its last CIDRs")
+			assert.Equal(t, slices.Repeat([]string{resolvers.DenyAllCIDR}, rules), policyCIDRsOfGateway(t, c, "ns", "gw2"), "gw2 gets deny-all")
+		})
+	}
+}
+
+// TestCIDRsPerRuleLimitKeepsPoliciesWhenPathsChange verifies that a Gateway over the limit keeps
+// its last policies when the rules' paths change too: their names are no longer produced, but the
+// stale cleanup must not delete them, or the Gateway would have none of the route's ALLOW policies
+// until the next reconcile, and Istio allows every request on a Gateway without any.
+func TestCIDRsPerRuleLimitKeepsPoliciesWhenPathsChange(t *testing.T) {
+	const rules = 4
+	c := overLimitRoute(t, func(route *gatewayApiv1.HTTPRoute) {
+		route.Spec.Rules = nil
+		withPathRules(route, "/w", "/x", "/y", "/z")
+	})
+
+	assert.Equal(t, slices.Repeat([]string{"192.0.2.0/24"}, rules), policyCIDRsOfGateway(t, c, "ns", "gw"), "gw keeps its last policies")
 }

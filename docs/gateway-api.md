@@ -227,7 +227,7 @@ allowlist may have (see [Allowlist limits](cidrs.md)). Over it, the route keeps 
 an `AllowlistTooLarge` Warning Event, or, when it has none yet, gets the deny-all address
 `127.0.0.2/32` until it has fewer rules or CIDRs. Judged per Gateway: a Gateway the route is
 newly attached to gets the deny-all address even when the route's other Gateways keep their last
-APs. `granularity: host` writes one AP, so only the allowlist limit applies. Real routes are far
+APs. The kept APs stay even when the rules' paths change. `granularity: host` writes one AP, so only the allowlist limit applies. Real routes are far
 below it: a few rules and a few hundred CIDRs.
 
 ### Path matches

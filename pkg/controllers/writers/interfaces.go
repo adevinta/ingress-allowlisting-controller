@@ -79,17 +79,12 @@ type MergeableL7PolicyWriter interface {
 	// confirmed-empty sibling list means the merge group no longer exists there. A policy with that
 	// name serving another Gateway of the namespace is left alone.
 	DeleteMerged(ctx context.Context, gateway *gatewayApiv1.Gateway, mergeKey string) error
-	// ListMerged returns the merged policies that can serve gateway: those in its namespace. It runs
-	// on each reconcile of a route without a merge key, so it must not list every managed policy.
-	ListMerged(ctx context.Context, managedBy string, gateway *gatewayApiv1.Gateway) ([]client.Object, error)
 	// ListAllMerged returns every merged policy of the writer, on all Gateways. It runs on each
 	// reconcile with an allowlist annotation, so it lists from the cache, by labels.
 	ListAllMerged(ctx context.Context, managedBy string) ([]client.Object, error)
 	// MergedTargetGateway returns the Gateway that the merged policy obj targets, ok false when it
 	// has no Gateway target.
 	MergedTargetGateway(obj client.Object) (gwNamespace, gwName string, ok bool)
-	// ServesGateway reports whether obj, a merged policy from ListMerged, is the one of gateway.
-	ServesGateway(obj client.Object, gateway *gatewayApiv1.Gateway) bool
 }
 
 // CIDRsPerRuleWriter is an optional interface for L7 writers that write one policy per HTTPRoute
@@ -105,7 +100,9 @@ type CIDRsPerRuleWriter interface {
 // gets the deny-all address, as a new route would. Without it, any policy of the route counts.
 type RoutePolicyForGatewayChecker interface {
 	L7PolicyWriter
-	HasRoutePolicyForGateway(ctx context.Context, managedBy string, route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway) (bool, error)
+	// RoutePoliciesForGateway returns the route's own policies that target gateway, merged ones
+	// not included. The reconcile keeps exactly these when the Gateway is over the limit.
+	RoutePoliciesForGateway(ctx context.Context, managedBy string, route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway) ([]client.Object, error)
 }
 
 // RulePolicyNamer is implemented by writers that name a rule's policy after its paths, such as
