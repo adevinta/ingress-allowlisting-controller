@@ -17,8 +17,18 @@ Services **generated for a Gateway API Gateway** are skipped too (see below), so
 
 A Gateway implementation creates a Service for each Gateway, and Istio copies the Gateway's
 annotations onto it, including the allowlist annotation. The controller leaves such a Service alone:
-it has an `ownerReference` to a `gateway.networking.k8s.io` Gateway, or the label
-`gateway.networking.k8s.io/gateway-name`.
+it has an `ownerReference` to a `gateway.networking.k8s.io` Gateway. The label
+`gateway.networking.k8s.io/gateway-name` alone doesn't count: anyone who can edit a Service can set
+it, and a Service would then skip its own allowlist. Istio sets the ownerReference on the Services
+it generates. To check that none has only the label:
+
+```bash
+kubectl get svc -A -l gateway.networking.k8s.io/gateway-name \
+  -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,OWNER:.metadata.ownerReferences[*].apiVersion
+```
+
+A row without `gateway.networking.k8s.io/...` there gets the allowlist as
+`loadBalancerSourceRanges`.
 
 The Service belongs to the Gateway, and so does its allowlist: the Gateway's and its HTTPRoutes'
 AuthorizationPolicies, which add up (Istio ORs ALLOW policies). `loadBalancerSourceRanges` would

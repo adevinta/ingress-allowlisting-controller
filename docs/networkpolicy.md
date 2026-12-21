@@ -14,7 +14,11 @@ of the `ingress` and/or `egress` rule. Enable with `--networkpolicy-support-enab
 
 ## What you define vs what the controller manages
 
-You define: `podSelector`, `policyTypes`, and optionally pre-configured `ports`.  
+You define: `podSelector`, `policyTypes`, and optionally pre-configured `ports`. **Set
+`policyTypes` explicitly**: the API server defaults an unspecified one to `Ingress`, plus `Egress`
+when the policy has egress rules — not the controller's choice. The controller then fills a rule
+for each, so an egress-only policy without `policyTypes` also gets an ingress rule, which opens
+the pods to the allowlist where Kubernetes would otherwise deny all ingress.  
 The controller manages: all the peers of the rule, `spec.ingress[0].from` and `spec.egress[0].to`.
 On each reconcile they are replaced with one `ipBlock` per CIDR; only the rule's `ports` are kept.
 Any other peer you add there (`podSelector`, `namespaceSelector`, another `ipBlock`) is removed.

@@ -11,6 +11,7 @@ import (
 	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -359,4 +360,41 @@ func TestClusterCidrToServicesMapper(t *testing.T) {
 		assert.Len(t, requests, 1)
 		assert.Equal(t, requests[0].Name, "test")
 	})
+}
+
+// TestReconcileServiceNonLoadBalancerEvent verifies that an annotated Service that is not of type
+// LoadBalancer gets an AllowlistNotApplied Event: its owner sees the annotation and no allowlist,
+// because loadBalancerSourceRanges exists only on type LoadBalancer. A Service without the
+// annotation gets none — like every non-LoadBalancer Service of the cluster, which reaches the
+// reconcile through the unfiltered watch.
+func TestReconcileServiceNonLoadBalancerEvent(t *testing.T) {
+	cidrs := &ipamv1alpha1.CIDRs{
+		ObjectMeta: v1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
+		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"192.0.2.0/24"}},
+	}
+	annotated := &corev1.Service{
+		ObjectMeta: v1.ObjectMeta{Name: "annotated", Namespace: "mynamespace", Annotations: map[string]string{
+			"ipam.adevinta.com/allowlist-group": "localnet",
+		}},
+		Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP},
+	}
+	plain := &corev1.Service{
+		ObjectMeta: v1.ObjectMeta{Name: "plain", Namespace: "mynamespace"},
+		Spec:       corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(cidrs, annotated, plain).Build()
+	resolver := newTestCidrResolver(k8sClient)
+	reconciler := &ServiceReconciler{Client: k8sClient, CidrResolver: resolver}
+
+	_, err := reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(annotated)})
+	require.NoError(t, err)
+	events := recordedEvents(t, resolver)
+	if assert.Len(t, events, 1) {
+		assert.Contains(t, events[0], "Warning AllowlistNotApplied")
+		assert.Contains(t, events[0], "only on type LoadBalancer")
+	}
+
+	_, err = reconciler.Reconcile(context.Background(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(plain)})
+	require.NoError(t, err)
+	assert.Empty(t, recordedEvents(t, resolver), "an unannotated Service is not the owner's concern")
 }

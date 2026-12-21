@@ -180,36 +180,6 @@ func TestReconcileNetworkPolicyBothIngressAndEgress(t *testing.T) {
 	assert.Equal(t, "192.168.0.0/16", result.Spec.Egress[0].To[0].IPBlock.CIDR)
 }
 
-func TestReconcileNetworkPolicyDefaultPolicyType(t *testing.T) {
-	localnetCidrs := &ipamv1alpha1.CIDRs{
-		ObjectMeta: v1.ObjectMeta{Name: "localnet", Namespace: "mynamespace"},
-		Status:     ipamv1alpha1.CIDRsStatus{CIDRs: []string{"192.168.0.0/16"}},
-	}
-	networkPolicy := &netv1.NetworkPolicy{
-		ObjectMeta: v1.ObjectMeta{
-			Name:      "test-policy",
-			Namespace: "mynamespace",
-			Annotations: map[string]string{
-				"ipam.adevinta.com/allowlist-group": "localnet",
-			},
-		},
-		Spec: netv1.NetworkPolicySpec{
-			// No PolicyTypes specified - should default to Egress
-		},
-	}
-
-	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(localnetCidrs, networkPolicy).Build()
-	reconciler := newNetworkPolicyReconciler(t, k8sClient)
-
-	result, err := reconciler.reconcileNetworkPolicy(context.Background(), *networkPolicy)
-
-	assert.NoError(t, err)
-	assert.Equal(t, []netv1.PolicyType{netv1.PolicyTypeEgress}, result.Spec.PolicyTypes)
-	assert.NotNil(t, result.Spec.Egress)
-	assert.Len(t, result.Spec.Egress, 1)
-	assert.Nil(t, result.Spec.Ingress)
-}
-
 func TestReconcileNetworkPolicyNoAnnotations(t *testing.T) {
 	networkPolicy := &netv1.NetworkPolicy{
 		ObjectMeta: v1.ObjectMeta{
@@ -823,4 +793,29 @@ func egressCIDRs(rules []netv1.NetworkPolicyEgressRule) map[string]bool {
 		}
 	}
 	return found
+}
+
+// TestNetworkPolicyWithoutPolicyTypesWritesNoRule verifies the pure-code behaviour for a
+// NetworkPolicy without policyTypes: no rule is written and no direction is invented. On a real
+// API server this never reaches the controller — the API always defaults policyTypes (to Ingress
+// when unspecified) on write — so set policyTypes explicitly (docs/networkpolicy.md).
+func TestNetworkPolicyWithoutPolicyTypesWritesNoRule(t *testing.T) {
+	networkPolicy := &netv1.NetworkPolicy{
+		ObjectMeta: v1.ObjectMeta{
+			Name:      "no-types",
+			Namespace: "mynamespace",
+			Annotations: map[string]string{
+				"ipam.adevinta.com/allowlist-group": "localnet",
+			},
+		},
+		Spec: netv1.NetworkPolicySpec{PodSelector: v1.LabelSelector{}},
+	}
+	k8sClient := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(networkPolicy).Build()
+	reconciler := newNetworkPolicyReconciler(t, k8sClient)
+
+	result, err := reconciler.reconcileNetworkPolicy(context.Background(), *networkPolicy)
+	assert.NoError(t, err)
+	assert.Empty(t, result.Spec.PolicyTypes, "no direction is invented")
+	assert.Empty(t, result.Spec.Ingress)
+	assert.Empty(t, result.Spec.Egress)
 }
