@@ -5,8 +5,12 @@ on:
   # Started by release-pending.yaml for a main commit no push event built.
   workflow_dispatch:
   push:
-    branches: [ "*", "**/*" ]
-    # A release tag pushed by hand (a new minor or major) gets its image tag and release.
+    # Only main: the workflow file of the pushed ref is what runs, so a branch build would let
+    # whoever can push the branch run a packages:write job without review, and tag the GHCR
+    # package (a replaced :<sha> is what main's build then trusts, and what the chart deploys).
+    branches: [ main ]
+    # A release tag pushed by hand (a new minor or major) gets its image tag and release. The
+    # build job first checks that the tag's commit is on main, before anything is pushed.
     tags: [ "v*" ]
 # we have to build always if images are attached to commit
 #   paths-ignore:
@@ -26,6 +30,24 @@ jobs:
       packages: write
     steps:
     - uses: actions/checkout@v7
+      with:
+        # A tag needs the history, to check that its commit is on main. Strings: 0 is falsy in an
+        # expression, so `&& 0 || 1` would always give 1.
+        fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+
+    # A tag pushed on a commit that is not on main releases code that never passed review, and
+    # deployments following the version tags pick it up. Checked first, so no image is pushed
+    # for it either.
+    - name: A release tag must be on main
+      if: ${{ github.ref_type == 'tag' }}
+      run: |
+        git fetch origin main
+        if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+          echo "::error::tag $GITHUB_REF_NAME is not on main ($GITHUB_SHA is not an ancestor of origin/main); not built, not released"
+          exit 1
+        fi
+        echo "tag $GITHUB_REF_NAME is on main"
+
     - uses: actions/setup-go@v7
       with:
         go-version-file: './go.mod'
@@ -53,9 +75,18 @@ jobs:
       run: |
         img=ghcr.io/${{github.repository}}:${{github.sha}}
         echo "IMAGE_NAME=${img}" >> "$GITHUB_OUTPUT"
-        docker pull ${img} || (
-          docker buildx build --push --cache-to type=gha,mode=max --cache-from type=gha --progress plain --platform linux/arm64/v8,linux/amd64 --build-arg BUILDKIT_INLINE_CACHE=1 -t ${img}  .
-        )
+        # A push to main builds its image every time: an existing :<sha> pushed by something else
+        # must not be taken as the commit's image. A release tag or a dispatched run is for a main
+        # commit whose image main's build made: it is reused, not built again, because a rebuild
+        # is not identical (base images, the CA bundle) and :<sha> is what deployments run.
+        if [ "${{ github.event_name }}" != push ] || [ "${{ github.ref_type }}" = tag ]; then
+          if docker buildx imagetools inspect "${img}" >/dev/null 2>&1; then
+            echo "${img} exists, reused"
+            exit 0
+          fi
+          echo "${img} doesn't exist yet, building it"
+        fi
+        docker buildx build --push --cache-to type=gha,mode=max --cache-from type=gha --progress plain --platform linux/arm64/v8,linux/amd64 --build-arg BUILDKIT_INLINE_CACHE=1 -t ${img}  .
 
     - name: Build main image images
       id: buildmainimage

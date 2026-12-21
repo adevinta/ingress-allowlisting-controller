@@ -15,7 +15,9 @@ if released=$(git tag --points-at HEAD | grep -E "$semver"); then
   exit 0
 fi
 
-latest=$(git tag -l 'v*' | grep -E "$semver" | sort -V | tail -1 || true)
+# Only tags on main's history: a stray tag on another commit would otherwise become the latest
+# release and change the next version number.
+latest=$(git tag -l 'v*' --merged HEAD | grep -E "$semver" | sort -V | tail -1 || true)
 if [ -z "$latest" ]; then
   echo "$first_version"
   exit 0
@@ -50,4 +52,5 @@ if grep -qE "$breaking" <<<"$messages"; then
   fi
   exit 0
 fi
-echo "v${major}.${minor}.$((patch + 1))"
+# Base 10: a leading zero (v0.7.08) would make $((patch + 1)) read it as octal and fail.
+echo "v${major}.${minor}.$((10#$patch + 1))"
