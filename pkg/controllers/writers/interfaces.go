@@ -99,6 +99,15 @@ type CIDRsPerRuleWriter interface {
 	CopiesCIDRsPerRule()
 }
 
+// RoutePolicyForGatewayChecker is an optional interface for writers whose per-route policies target
+// one Gateway each (Istio). The rules × CIDRs limit uses it to judge per Gateway: a Gateway the
+// route already has policies for keeps their last CIDRs, while a Gateway it is newly attached to
+// gets the deny-all address, as a new route would. Without it, any policy of the route counts.
+type RoutePolicyForGatewayChecker interface {
+	L7PolicyWriter
+	HasRoutePolicyForGateway(ctx context.Context, managedBy string, route *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway) (bool, error)
+}
+
 // RulePolicyNamer is implemented by writers that name a rule's policy after its paths, such as
 // Istio. Two rules of one route, or one rule on two parentRefs to the same Gateway, can get the
 // same name, and two writes of one name would each trigger the next reconcile of the route, which

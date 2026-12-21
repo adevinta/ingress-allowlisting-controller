@@ -73,7 +73,16 @@ func (r *HTTPRouteAllowlistingReconciler) limitCIDRsPerRule(ctx context.Context,
 	}
 	msg := fmt.Sprintf("allowlist too large for gateway %s/%s: %d rules with %d CIDRs each give %d CIDRs in its AuthorizationPolicies, more than %d",
 		gateway.Namespace, gateway.Name, rules, len(*ips), rules*len(*ips), resolvers.MaxAllowlistCIDRs)
-	has, err := r.hasRoutePolicies(ctx, route)
+	// Judged per Gateway where the writer can tell (Istio): a Gateway the route already has
+	// policies for keeps their last CIDRs, a newly attached one gets deny-all, as a new route
+	// would. Before, any policy of the route on any Gateway counted, so a new parentRef added
+	// while over the limit got no policy at all.
+	var has bool
+	if checker, ok := writer.(writers.RoutePolicyForGatewayChecker); ok {
+		has, err = checker.HasRoutePolicyForGateway(ctx, r.managedByValue(), route, gateway)
+	} else {
+		has, err = r.hasRoutePolicies(ctx, route)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -334,9 +343,13 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 				return ctrl.Result{}, err
 			}
 			if keep {
-				// The route's policies keep their last CIDRs, as for an allowlist too large: nothing
-				// below runs, cleanup included, until the route or its CIDRs change.
-				return ctrl.Result{}, nil
+				// This Gateway's policies keep their last CIDRs, as for an allowlist too large. The
+				// other parentRefs still run: a Gateway the route is newly attached to gets its
+				// deny-all (judged per Gateway), and the cleanups below are safe, since they judge
+				// by policy names, which the limit doesn't change. The writer counts as invoked, so
+				// the kept policies are not deleted as stale.
+				invokedWriters[controllerName] = struct{}{}
+				continue
 			}
 		}
 

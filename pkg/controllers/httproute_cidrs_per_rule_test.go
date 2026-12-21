@@ -112,3 +112,64 @@ func TestHTTPRouteCIDRsPerRuleLimit(t *testing.T) {
 		assert.Len(t, policyCIDRs(t, c, "ns"), len(over))
 	})
 }
+
+// policyCIDRsOfGateway returns the CIDRs of the route's policies that target the Gateway gw, one
+// entry per policy.
+func policyCIDRsOfGateway(t *testing.T, c client.Client, ns, gw string) []string {
+	t.Helper()
+	var cidrs []string
+	for _, ap := range listAPs(t, c, ns) {
+		target := ""
+		for _, ref := range ap.Spec.TargetRefs {
+			if ref.GetKind() == "Gateway" {
+				target = ref.GetName()
+			}
+		}
+		if target != gw {
+			continue
+		}
+		for _, rule := range ap.Spec.Rules {
+			for _, from := range rule.From {
+				cidrs = append(cidrs, from.Source.RemoteIpBlocks...)
+			}
+		}
+	}
+	return cidrs
+}
+
+// TestCIDRsPerRuleLimitJudgedPerGateway verifies that the rules × CIDRs limit is judged per
+// Gateway: a Gateway the route already has policies for keeps their last CIDRs, while a Gateway
+// the route is newly attached to gets the deny-all address. Before, any policy of the route on
+// any Gateway counted, so the new parentRef got no policy at all.
+func TestCIDRsPerRuleLimitJudgedPerGateway(t *testing.T) {
+	ctx := context.Background()
+	const rules = 4
+	over := distinctCIDRs(resolvers.MaxAllowlistCIDRs/rules + 1)
+	route := withPathRules(allowlistedRoute("app", "ns", parentRef("gw", "ns")), "/a", "/b", "/c", "/d")
+	c := fake.NewClientBuilder().WithScheme(extendedScheme).WithObjects(
+		route, newTestGateway("gw", "ns", "istio"), newTestGateway("gw2", "ns", "istio"),
+		newIstioGatewayClass("istio"), localnet("ns", "192.0.2.0/24"),
+	).WithStatusSubresource(localnet("ns")).Build()
+	r := newHTTPRouteReconciler(t, c, extendedScheme)
+	req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(route)}
+
+	_, err := r.Reconcile(ctx, req)
+	require.NoError(t, err)
+	require.Len(t, policyCIDRsOfGateway(t, c, "ns", "gw"), rules, "precondition: policies on gw")
+
+	// The allowlist grows over the limit, and the route is attached to a second Gateway.
+	stored := localnet("ns")
+	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(stored), stored))
+	stored.Status.CIDRs = over
+	require.NoError(t, c.Status().Update(ctx, stored))
+	route = &gatewayApiv1.HTTPRoute{}
+	require.NoError(t, c.Get(ctx, req.NamespacedName, route))
+	route.Spec.ParentRefs = append(route.Spec.ParentRefs, parentRef("gw2", "ns"))
+	require.NoError(t, c.Update(ctx, route))
+	recordedEvents(t, r.CidrResolver) // only the Events of the next reconcile
+	_, err = r.Reconcile(ctx, req)
+	require.NoError(t, err)
+
+	assert.Equal(t, slices.Repeat([]string{"192.0.2.0/24"}, rules), policyCIDRsOfGateway(t, c, "ns", "gw"), "gw keeps its last CIDRs")
+	assert.Equal(t, slices.Repeat([]string{resolvers.DenyAllCIDR}, rules), policyCIDRsOfGateway(t, c, "ns", "gw2"), "gw2 gets deny-all")
+}
