@@ -14,16 +14,27 @@ func CutLogged(s string) string {
 	return CutTo(s, MaxLoggedBytes)
 }
 
-// CutTo returns s cut to n bytes, saying how much was left out. It cuts at a rune boundary, so the
-// text stays valid UTF-8. Use it for a value that goes into an Event too: an Event's text may be
-// at most 1 KiB, so n must leave room for the rest of it.
+// MaxEventNoteBytes is the longest note the events API accepts. A longer one is refused, and the
+// Event is lost: only the log has the warning.
+const MaxEventNoteBytes = 1 << 10
+
+// CutTo returns s cut to at most n bytes, the text saying how much was left out included, so a
+// caller only says how long the result may be. It cuts at a rune boundary, so the text stays valid
+// UTF-8. Only an n shorter than that text itself gives more than n bytes: the text alone.
 func CutTo(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
 	cut := max(n, 0)
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
+	for {
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		// The text's length depends on the count, so it's measured for this cut.
+		left := fmt.Sprintf("... (%d more bytes left out)", len(s)-cut)
+		if cut+len(left) <= n || cut == 0 {
+			return s[:cut] + left
+		}
+		cut = max(n-len(left), 0)
 	}
-	return fmt.Sprintf("%s... (%d more bytes left out)", s[:cut], len(s)-cut)
 }

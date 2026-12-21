@@ -254,7 +254,7 @@ func notFoundEvent(recorder events.EventRecorder, c client.Client, object client
 		return
 	}
 	recorder.Eventf(eventReference(c, object), nil, v1.EventTypeWarning, "AllowlistGroupNotFound", "LookupAllowListingGroup",
-		"Couldn't update the allowlist because %s %q was not found", kind, name)
+		"%s", util.CutTo(fmt.Sprintf("Couldn't update the allowlist because %s %q was not found", kind, name), util.MaxEventNoteBytes))
 }
 
 // WarningEvent records a Warning Event on object, aggregated like the not-found one. Fire-and-forget.
@@ -262,7 +262,7 @@ func (r *CidrResolver) WarningEvent(object client.Object, reason, action, note s
 	if r.Recorder == nil {
 		return
 	}
-	r.Recorder.Eventf(eventReference(r.Client, object), nil, v1.EventTypeWarning, reason, action, "%s", note)
+	r.Recorder.Eventf(eventReference(r.Client, object), nil, v1.EventTypeWarning, reason, action, "%s", util.CutTo(note, util.MaxEventNoteBytes))
 }
 
 // eventReference is the object an Event is about, without its resourceVersion. The recorder only
