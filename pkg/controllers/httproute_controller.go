@@ -66,10 +66,13 @@ func (r *HTTPRouteAllowlistingReconciler) managedByValue() string {
 // resolvers.MaxAllowlistCIDRs, what one allowlist may have. Otherwise 16 rules with a large list
 // put 16 copies of it into the cluster and the controller's cache. Over it, the route gets an
 // AllowlistTooLarge Warning Event and keeps its last policies (keep is true), or, when it has none
-// yet, the deny-all address, so it isn't left open (*ips is changed).
-func (r *HTTPRouteAllowlistingReconciler) limitCIDRsPerRule(ctx context.Context, route *gatewayApiv1.HTTPRoute, writer writers.L7PolicyWriter, gateway *gatewayApiv1.Gateway, rules int, ips *[]string) (keep bool, err error) {
+// yet, the deny-all address, so it isn't left open (*ips is changed, so ips must be this Gateway's
+// own copy). kept are the policies kept, when the writer can tell them per Gateway
+// (writers.RoutePolicyForGatewayChecker); nil with keep true means all of the writer's policies of
+// the route.
+func (r *HTTPRouteAllowlistingReconciler) limitCIDRsPerRule(ctx context.Context, route *gatewayApiv1.HTTPRoute, writer writers.L7PolicyWriter, gateway *gatewayApiv1.Gateway, rules int, ips *[]string) (keep bool, kept []client.Object, err error) {
 	if _, perRule := writer.(writers.CIDRsPerRuleWriter); !perRule || rules*len(*ips) <= resolvers.MaxAllowlistCIDRs {
-		return false, nil
+		return false, nil, nil
 	}
 	msg := fmt.Sprintf("allowlist too large for gateway %s/%s: %d rules with %d CIDRs each give %d CIDRs in its AuthorizationPolicies, more than %d",
 		gateway.Namespace, gateway.Name, rules, len(*ips), rules*len(*ips), resolvers.MaxAllowlistCIDRs)
@@ -79,12 +82,13 @@ func (r *HTTPRouteAllowlistingReconciler) limitCIDRsPerRule(ctx context.Context,
 	// while over the limit got no policy at all.
 	var has bool
 	if checker, ok := writer.(writers.RoutePolicyForGatewayChecker); ok {
-		has, err = checker.HasRoutePolicyForGateway(ctx, r.managedByValue(), route, gateway)
+		kept, err = checker.RoutePoliciesForGateway(ctx, r.managedByValue(), route, gateway)
+		has = len(kept) > 0
 	} else {
 		has, err = r.hasRoutePolicies(ctx, route)
 	}
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if has {
 		msg += ": its policies keep their last CIDRs, until it has fewer rules or CIDRs"
@@ -94,7 +98,7 @@ func (r *HTTPRouteAllowlistingReconciler) limitCIDRsPerRule(ctx context.Context,
 	}
 	log.DefaultLogger.WithContext(ctx).Warnf("HTTPRoute %s/%s: %s", route.Namespace, route.Name, msg)
 	r.CidrResolver.WarningEvent(route, resolvers.AllowlistTooLargeReason, "WritePolicy", msg)
-	return has, nil
+	return has, kept, nil
 }
 
 // hasRoutePolicies reports whether a writer has a policy of the route, not counting merged ones.
@@ -189,6 +193,14 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	var overlaps []overlapCheck
 	// pathWarned: the PathNotSupported Event is recorded once per reconcile, not per Gateway.
 	pathWarned := false
+	// keptPolicies are the policies of Gateways over the rules × CIDRs limit, which keep their last
+	// state: the stale cleanup leaves them alone, even when the rules' paths changed and their names
+	// are no longer produced. Deleting them would leave the Gateway without the route's ALLOW
+	// policies until the next reconcile, and Istio allows every request on a Gateway without any.
+	// keptAll are the writers that can't tell their kept policies per Gateway: none of the route's
+	// policies of theirs is judged stale.
+	keptPolicies := map[client.ObjectKey]bool{}
+	keptAll := map[string]bool{}
 
 	// pendingPolicies collects the policies of writers that name them after their paths
 	// (RulePolicyNamer, Istio), keyed by policy name, to write each name once after the parentRef
@@ -332,23 +344,31 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			return ctrl.Result{}, cidrErr
 		}
 
+		// This Gateway's own copy: the limit below can change it to the deny-all address for this
+		// Gateway only, and the next parentRefs must still get the route's CIDRs.
+		ips := allowedIps
 		var rulePaths [][]string
 		if granularity == writers.GranularityRule {
 			rulePaths = make([][]string, len(httproute.Spec.Rules))
 			for i, rule := range httproute.Spec.Rules {
 				rulePaths[i] = translatePaths(writer, rule.Matches)
 			}
-			keep, err := r.limitCIDRsPerRule(ctx, &httproute, writer, gateway, len(rulePaths), &allowedIps)
+			keep, kept, err := r.limitCIDRsPerRule(ctx, &httproute, writer, gateway, len(rulePaths), &ips)
 			if err != nil {
 				return ctrl.Result{}, err
 			}
 			if keep {
 				// This Gateway's policies keep their last CIDRs, as for an allowlist too large. The
 				// other parentRefs still run: a Gateway the route is newly attached to gets its
-				// deny-all (judged per Gateway), and the cleanups below are safe, since they judge
-				// by policy names, which the limit doesn't change. The writer counts as invoked, so
-				// the kept policies are not deleted as stale.
+				// deny-all (judged per Gateway). The writer counts as invoked, and the kept
+				// policies are left out of the stale cleanup (keptPolicies).
 				invokedWriters[controllerName] = struct{}{}
+				if kept == nil {
+					keptAll[controllerName] = true
+				}
+				for _, obj := range kept {
+					keptPolicies[client.ObjectKeyFromObject(obj)] = true
+				}
 				continue
 			}
 		}
@@ -357,8 +377,8 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		check := overlapCheck{gateway: gateway, replaceMine: true}
 		check.reporter, _ = writer.(writers.OverlapReporter)
 		addRules := func(paths []string) {
-			if check.reporter != nil && len(allowedIps) > 0 && len(hostnames) > 0 {
-				check.fresh = append(check.fresh, check.reporter.RulesFor("", allowedIps, hostnames, paths)...)
+			if check.reporter != nil && len(ips) > 0 && len(hostnames) > 0 {
+				check.fresh = append(check.fresh, check.reporter.RulesFor("", ips, hostnames, paths)...)
 			}
 		}
 
@@ -367,8 +387,8 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		case writers.GranularityHost:
 			// One policy per route, host-matched, no path restriction.
 			if queuesByName {
-				queue(namer.RulePolicyName(&httproute, gateway, nil), &pendingPolicy{writer, gateway, allowedIps, hostnames, nil})
-			} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
+				queue(namer.RulePolicyName(&httproute, gateway, nil), &pendingPolicy{writer, gateway, ips, hostnames, nil})
+			} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, ips, hostnames, nil)); err != nil {
 				return ctrl.Result{}, err
 			}
 			addRules(nil)
@@ -391,8 +411,8 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 					}
 				}
 				if queuesByName {
-					queue(namer.RulePolicyName(&httproute, gateway, paths), &pendingPolicy{writer, gateway, allowedIps, hostnames, paths})
-				} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, paths)); err != nil {
+					queue(namer.RulePolicyName(&httproute, gateway, paths), &pendingPolicy{writer, gateway, ips, hostnames, paths})
+				} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, ips, hostnames, paths)); err != nil {
 					return ctrl.Result{}, err
 				}
 				addRules(paths)
@@ -417,8 +437,8 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 			// Fallback: HTTPRoute with no rules — single policy, no path restriction.
 			if len(rulePaths) == 0 {
 				if queuesByName {
-					queue(namer.RulePolicyName(&httproute, gateway, nil), &pendingPolicy{writer, gateway, allowedIps, hostnames, nil})
-				} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, allowedIps, hostnames, nil)); err != nil {
+					queue(namer.RulePolicyName(&httproute, gateway, nil), &pendingPolicy{writer, gateway, ips, hostnames, nil})
+				} else if err := notManaged(ctx, r.CidrResolver, "HTTPRoute", &httproute, writer.Apply(ctx, r.Scheme, &httproute, gateway, ips, hostnames, nil)); err != nil {
 					return ctrl.Result{}, err
 				}
 				addRules(nil)
@@ -475,12 +495,18 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 				return slices.ContainsFunc(refusedRefs, func(refused gatewayApiv1.ParentReference) bool { return reflect.DeepEqual(ref, refused) })
 			})
 		}
-		for _, writer := range r.L7Writers {
+		for controllerName, writer := range r.L7Writers {
+			if keptAll[controllerName] {
+				continue
+			}
 			owned, err := writer.ListForRoute(ctx, r.managedByValue(), httproute.Namespace, httproute.Name)
 			if err != nil {
 				return ctrl.Result{}, err
 			}
 			for _, obj := range owned {
+				if keptPolicies[client.ObjectKeyFromObject(obj)] {
+					continue
+				}
 				if writer.IsOrphaned(obj, []gatewayApiv1.HTTPRoute{*produced}) {
 					if err := writer.Delete(ctx, obj); err != nil {
 						return ctrl.Result{}, err
