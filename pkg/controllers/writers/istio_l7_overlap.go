@@ -22,10 +22,15 @@ type AllowRule struct {
 	Policy string
 	// Mine says the rule was written for the route being reconciled (its own policy, or the merged
 	// policy of its group).
-	Mine  bool
-	CIDRs []string
-	Hosts []string
-	Paths []string
+	Mine bool
+	// SameNamespace says the policy belongs to a route of the reconciled route's namespace. A rule
+	// that is neither Mine nor SameNamespace belongs to another namespace: the overlap warning
+	// says nothing about it, so the route's owner learns nothing of other namespaces' policies,
+	// and the pair isn't compared by CIDRs, so the warning can't be used to probe them.
+	SameNamespace bool
+	CIDRs         []string
+	Hosts         []string
+	Paths         []string
 }
 
 // OverlapReporter is an optional interface of writers whose ALLOW policies are ORed by the data
@@ -71,6 +76,10 @@ func (w *IstioL7Writer) AllowRules(obj client.Object, gateway *gatewayApiv1.Gate
 	name := policy.Namespace + "/" + policy.Name
 	mine := w.isOurs(policy, route) ||
 		(mergeKey != "" && w.isMergedPolicy(policy, mergeKey))
+	// The owner-namespace label holds LabelSafe of the owner route's namespace. A merged policy has
+	// the MERGED marker there and is Mine for the routes of its group; for the others it counts as
+	// another namespace's.
+	sameNamespace := policy.GetLabels()[OwnerNamespaceLabel(w.annotationPrefix)] == LabelSafe(route.Namespace)
 	var rules []AllowRule
 	for _, rule := range policy.Spec.GetRules() {
 		// The controller writes one "from" per rule: use its CIDRs as they are, without a copy.
@@ -84,12 +93,12 @@ func (w *IstioL7Writer) AllowRules(obj client.Object, gateway *gatewayApiv1.Gate
 		}
 		tos := rule.GetTo()
 		if len(tos) == 0 {
-			rules = append(rules, AllowRule{Policy: name, Mine: mine, CIDRs: cidrs})
+			rules = append(rules, AllowRule{Policy: name, Mine: mine, SameNamespace: sameNamespace, CIDRs: cidrs})
 			continue
 		}
 		for _, to := range tos {
 			op := to.GetOperation()
-			rules = append(rules, AllowRule{Policy: name, Mine: mine, CIDRs: cidrs, Hosts: op.GetHosts(), Paths: op.GetPaths()})
+			rules = append(rules, AllowRule{Policy: name, Mine: mine, SameNamespace: sameNamespace, CIDRs: cidrs, Hosts: op.GetHosts(), Paths: op.GetPaths()})
 		}
 	}
 	return rules
@@ -107,6 +116,24 @@ func (w *IstioL7Writer) RulesFor(policy string, ips, hosts, paths []string) []Al
 func Bypasses(broad, narrow AllowRule) bool {
 	bypasses, _ := PrepareRule(broad).Bypasses(PrepareRule(narrow), nil)
 	return bypasses
+}
+
+// HostsAndPathsOverlap is the host and path half of Bypasses, without the CIDRs: broad matches a
+// request narrow matches. It reads strings only, so it needs no budget, and its answer doesn't
+// depend on any CIDRs — the overlap warning uses it for a pair with a policy of another namespace,
+// so whether it warns says nothing about anyone's CIDRs.
+func HostsAndPathsOverlap(broad, narrow *PreparedRule) bool {
+	if !slices.ContainsFunc(sampleHosts(narrow.Hosts), func(h string) bool { return matchesAny(broad.Hosts, h, hostMatches) }) {
+		return false
+	}
+	return slices.ContainsFunc(samplePaths(narrow.Paths), func(p string) bool { return matchesAny(broad.Paths, p, pathMatches) })
+}
+
+// OpensNothing reports whether rule lets no client in: it has no CIDRs, or only the deny-all
+// address, as a deny-all policy has. Bypasses finds such a broad rule opens nothing; the overlap
+// check asks it for the route's own rule of a pair it compares by hosts and paths only.
+func OpensNothing(rule AllowRule) bool {
+	return !slices.ContainsFunc(rule.CIDRs, func(c string) bool { return c != resolvers.DenyAllCIDR })
 }
 
 // cidrHashSeed seeds the hash of a rule's CIDRs. It is random per process, so no one can write
