@@ -23,8 +23,12 @@ only as narrow as the widest ALLOW policy that matches the same requests:
 | a Gateway policy and its Service's `loadBalancerSourceRanges` | not ORed: the load balancer filters first | [service.md](service.md#services-generated-for-a-gateway) |
 
 Rule 2 also works the other way: removing the last ALLOW policy of a Gateway opens it to
-everyone, and adding the first one closes everything it doesn't match. To restrict what any
-ALLOW policy can open, add a `DENY` policy, which wins over every ALLOW (see
+everyone, and adding the first one closes everything it doesn't match. On a shared Gateway whose
+routes are owned by different namespaces, that first policy is often written by one tenant
+annotating one route: every other **unannotated** route on it is then denied (403), because no
+policy matches it. A Gateway-level allowlist policy from the start avoids that (see
+[The first ALLOW policy of a Gateway](gateway-api.md#the-first-allow-policy-of-a-gateway)). To
+restrict what any ALLOW policy can open, add a `DENY` policy, which wins over every ALLOW (see
 [Protecting a cross-namespace Gateway with a DENY policy](#protecting-a-cross-namespace-gateway-with-a-deny-policy-istio)).
 
 ---
