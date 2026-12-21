@@ -225,8 +225,10 @@ granularity "Host" is not "rule" or "host": using "rule", one policy per rule
 list many times. On Istio, rules × CIDRs is limited to 50,000 per route and Gateway, what one
 allowlist may have (see [Allowlist limits](cidrs.md)). Over it, the route keeps its last APs with
 an `AllowlistTooLarge` Warning Event, or, when it has none yet, gets the deny-all address
-`127.0.0.2/32` until it has fewer rules or CIDRs. `granularity: host` writes one AP, so only the
-allowlist limit applies. Real routes are far below it: a few rules and a few hundred CIDRs.
+`127.0.0.2/32` until it has fewer rules or CIDRs. Judged per Gateway: a Gateway the route is
+newly attached to gets the deny-all address even when the route's other Gateways keep their last
+APs. `granularity: host` writes one AP, so only the allowlist limit applies. Real routes are far
+below it: a few rules and a few hundred CIDRs.
 
 ### Path matches
 
