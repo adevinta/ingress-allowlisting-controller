@@ -12,7 +12,17 @@ The output depends on which ingress controller is installed:
 
 **Auto-detection:** the controller checks at startup which CRDs are present (`AuthorizationPolicy`,
 `Middleware`) and registers only the relevant writers. No flags are needed; both can be active
-simultaneously on a cluster that runs both Istio and Traefik.
+simultaneously on a cluster that runs both Istio and Traefik. On a cluster with the Traefik CRDs
+but no Traefik Gateway, `--traefik-writer-enabled=false` (chart: `httproute.traefik: false`)
+leaves the Traefik writer out, and with it the permissions only it needs: `patch` on every
+HTTPRoute and write on `traefik.io` Middlewares. A route on a Traefik Gateway then gets no
+allowlist, only an `AllowlistNotApplied` Event. `--istio-writer-enabled=false` (chart:
+`httproute.istio: false`) does the same for routes on Istio Gateways, for example on a cluster
+where only the Traefik routes should be allowlisted. The chart then grants no access to
+AuthorizationPolicies, unless `gateway.enabled` needs it. Gateway-level policies don't follow the
+flag: `--gateway-support-enabled` switches them. Turning a writer off doesn't delete what it wrote
+before: its AuthorizationPolicies or Middlewares, and the Middleware filters on the routes, stay
+and no longer follow CIDR changes. Delete them by hand.
 
 Enable Gateway API support:
 ```yaml
@@ -440,6 +450,13 @@ route at all does the cleanup delete nothing, as with any empty read. Its CIDRs 
 as when a route loses its allowlist annotation, and if it was the Gateway's last ALLOW policy, Istio
 allows every request to that Gateway again (see
 [ALLOW-OR semantics](security.md#istio-allow-or-semantics)).
+
+**An annotated route without the label is invisible**, not just unmanaged: the controller never
+caches it, so there is no policy for it, no `AllowlistNotApplied` Event and no log line — the
+annotation alone does nothing. Whoever relies on the selector must remember the label on every
+route, hand-written ones included. With a Gateway-level allowlist policy, such a route gets only
+the Gateway's allowlist; without one, it is served to every client while its annotation says
+otherwise.
 
 The selector only filters what the controller caches: it is not a security boundary. If tenants
 can set the label on their own routes, every tenant can opt in. See

@@ -52,15 +52,21 @@ func (e *setupError) Log(logger logr.Logger) {
 
 // BuildWriterRegistries constructs the L4 and L7 writer registries for the CRDs that are
 // actually installed on the cluster. Called from main.go before the manager starts so
-// permissions can be checked. Pass the REST mapper from the pre-flight client.
-func BuildWriterRegistries(c client.Client, mapper meta.RESTMapper, managedBy string, cidrResolver resolvers.CidrResolver) (writers.L4WriterRegistry, writers.L7WriterRegistry) {
+// permissions can be checked. Pass the REST mapper from the pre-flight client. istioEnabled and
+// traefikEnabled false (--istio-writer-enabled=false, --traefik-writer-enabled=false) leave that
+// HTTPRoute writer out even with its CRDs, so neither the preflight nor the controller needs its
+// permissions. The Istio Gateway writer doesn't follow istioEnabled: --gateway-support-enabled
+// switches it.
+func BuildWriterRegistries(c client.Client, mapper meta.RESTMapper, managedBy string, cidrResolver resolvers.CidrResolver, istioEnabled, traefikEnabled bool) (writers.L4WriterRegistry, writers.L7WriterRegistry) {
 	l4 := writers.L4WriterRegistry{}
 	l7 := writers.L7WriterRegistry{}
 	if isCRDInstalled(mapper, "security.istio.io", "v1", "AuthorizationPolicy") {
 		l4[writers.IstioControllerName] = writers.NewIstioL4Writer(c, managedBy, cidrResolver.AnnotationPrefix)
-		l7[writers.IstioControllerName] = writers.NewIstioL7Writer(c, managedBy, cidrResolver)
+		if istioEnabled {
+			l7[writers.IstioControllerName] = writers.NewIstioL7Writer(c, managedBy, cidrResolver)
+		}
 	}
-	if isCRDInstalled(mapper, "traefik.io", "v1alpha1", "Middleware") {
+	if traefikEnabled && isCRDInstalled(mapper, "traefik.io", "v1alpha1", "Middleware") {
 		l7[writers.TraefikControllerName] = writers.NewTraefikL7Writer(c, managedBy, cidrResolver)
 	}
 	return l4, l7
@@ -120,6 +126,10 @@ type SetupOptions struct {
 	HTTPHeadersEnabled bool
 	// NamePrefix tells several controller instances apart (controller names, managed-by label).
 	NamePrefix string
+	// IstioWriterDisabled and TraefikWriterDisabled are --istio-writer-enabled=false and
+	// --traefik-writer-enabled=false: no HTTPRoute writer for that controller, even with its CRDs.
+	// The zero values keep both, as before the flags.
+	IstioWriterDisabled, TraefikWriterDisabled bool
 	// AnnotationPrefix is the prefix of the allowlist annotations, e.g. ipam.adevinta.com.
 	AnnotationPrefix string
 	// CIDRSource are the guardrails for remote CIDR sources; unset fields take the defaults.
@@ -188,7 +198,13 @@ func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
 	managedBy := managedByLabel(opts.NamePrefix)
 
 	mapper := mgr.GetRESTMapper()
-	l4Writers, l7Writers := BuildWriterRegistries(mgr.GetClient(), mapper, managedBy, cidrResolver)
+	l4Writers, l7Writers := BuildWriterRegistries(mgr.GetClient(), mapper, managedBy, cidrResolver, !opts.IstioWriterDisabled, !opts.TraefikWriterDisabled)
+	if opts.IstioWriterDisabled && isCRDInstalled(mapper, "security.istio.io", "v1", "AuthorizationPolicy") {
+		setupLog.Warn("Istio CRDs found, but --istio-writer-enabled=false: an HTTPRoute on an Istio Gateway gets no allowlist, only an AllowlistNotApplied Event")
+	}
+	if opts.TraefikWriterDisabled && isCRDInstalled(mapper, "traefik.io", "v1alpha1", "Middleware") {
+		setupLog.Warn("Traefik CRDs found, but --traefik-writer-enabled=false: an HTTPRoute on a Traefik Gateway gets no allowlist, only an AllowlistNotApplied Event")
+	}
 	if traefik, ok := l7Writers[writers.TraefikControllerName].(*writers.TraefikL7Writer); ok {
 		traefik.SetRouteReader(mgr.GetAPIReader())
 	}
@@ -197,14 +213,17 @@ func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
 	}
 
 	if _, ok := l4Writers[writers.IstioControllerName]; ok {
-		setupLog.Infof("detected Istio: enabling Istio writers")
+		setupLog.Infof("detected Istio: enabling Istio Gateway writer")
+	}
+	if _, ok := l7Writers[writers.IstioControllerName]; ok {
+		setupLog.Infof("detected Istio: enabling Istio HTTPRoute writer")
 	}
 	if _, ok := l7Writers[writers.TraefikControllerName]; ok {
 		setupLog.Infof("detected Traefik: enabling Traefik writer")
 	}
 
 	if opts.HTTPRouteEnabled && len(l7Writers) == 0 {
-		setupLog.Warnf("httproute support is enabled but no L7 writer was detected (neither Istio nor Traefik CRDs found); HTTPRoutes will be reconciled but no allowlist resources will be written")
+		setupLog.Warnf("httproute support is enabled but no L7 writer was detected (no Istio or Traefik CRDs found, or their writers are turned off); HTTPRoutes will be reconciled but no allowlist resources will be written")
 	}
 
 	if opts.GatewayEnabled {

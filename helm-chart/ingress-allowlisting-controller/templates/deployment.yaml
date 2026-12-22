@@ -71,6 +71,12 @@ spec:
 {{- with .Values.httproute.labelSelector }}
         - "--httproute-label-selector={{ . }}"
 {{- end }}
+{{- if not .Values.httproute.istio }}
+        - "--istio-writer-enabled=false"
+{{- end }}
+{{- if not .Values.httproute.traefik }}
+        - "--traefik-writer-enabled=false"
+{{- end }}
 {{- end }}
 {{- if .Values.leaderElection.enabled }}
         - "--enable-leader-election"
