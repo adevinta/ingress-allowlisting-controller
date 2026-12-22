@@ -160,7 +160,13 @@ upgrading**: the flag no longer exists, and passing it stops the controller at s
 ## Images
 
 `ghcr.io/adevinta/ingress-allowlisting-controller` has, for every built commit, `:<commit sha>`;
-a released commit also has `:X.Y.Z` (no `v`). `:latest` is the last `main` build.
+a released commit also has `:X.Y.Z` (no `v`). `:latest` is the last `main` build. Built are
+`main` commits and release tags: a release tag is only built and released when its commit is on
+`main`. A push to `main` always builds the commit's image, so an existing `:<sha>` someone else
+pushed is never taken as its image. A release tag (or a dispatched run) reuses the `:<sha>` that
+`main`'s build made, and builds it only when it is missing: a rebuild is not identical, and
+`:<sha>` is what deployments run. Branches get no image; build one locally with
+`make docker-build` instead.
 
 The image contains the controller binary built with the Go of the Dockerfile's `golang` tag, on
 `distroless/static:nonroot`, with the CA bundle of `ubuntu:latest` at build time.
