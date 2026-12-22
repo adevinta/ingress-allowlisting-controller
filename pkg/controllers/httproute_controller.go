@@ -559,15 +559,16 @@ func cleanupRunnable(mgr ctrl.Manager, r *HTTPRouteAllowlistingReconciler) manag
 
 // runStartupCleanup lists all policies managed by this controller, checks whether the owning
 // HTTPRoute still exists and would still produce that policy, and deletes any that are orphaned.
+//
+// It runs next to the reconcile workers, so for each writer the policies are listed first and the
+// routes after them. A policy in the list was then written from a route state the route list
+// already has, and a policy written later isn't in the list. With the routes listed first, a
+// route created or edited before the policies were listed would be judged by its old state, and
+// its fresh policy deleted: a cross-namespace or merged policy has no ownerReference, so nothing
+// would write it again until the route changes.
 func (r *HTTPRouteAllowlistingReconciler) runStartupCleanup(ctx context.Context) {
 	log := log.DefaultLogger.WithContext(ctx)
 	log.Infof("Running post-startup orphan cleanup for managed policies")
-
-	allRoutes := &gatewayApiv1.HTTPRouteList{}
-	if err := r.listRoutesFromAPI(ctx, allRoutes); err != nil {
-		log.Errorf("startup cleanup: failed to list HTTPRoutes: %v", err)
-		return
-	}
 
 	for _, writer := range r.L7Writers {
 		managed, err := writer.ListManaged(ctx, r.managedByValue())
@@ -575,7 +576,15 @@ func (r *HTTPRouteAllowlistingReconciler) runStartupCleanup(ctx context.Context)
 			log.Errorf("startup cleanup: failed to list managed policies: %v", err)
 			continue
 		}
-		if len(allRoutes.Items) == 0 && len(managed) > 0 {
+		if len(managed) == 0 {
+			continue // nothing to judge: no need to list the routes
+		}
+		allRoutes := &gatewayApiv1.HTTPRouteList{}
+		if err := r.listRoutesFromAPI(ctx, allRoutes); err != nil {
+			log.Errorf("startup cleanup: failed to list HTTPRoutes: %v", err)
+			return
+		}
+		if len(allRoutes.Items) == 0 {
 			log.Infof("startup cleanup: no HTTPRoutes found but managed policies exist — skipping to avoid dirty-read deletions")
 			continue
 		}
