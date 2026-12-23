@@ -114,7 +114,7 @@ func (w *IstioL7Writer) RulesFor(policy string, ips, hosts, paths []string) []Al
 // depend on any CIDRs — the overlap warning uses it for a pair with a policy of another namespace,
 // so whether it warns says nothing about anyone's CIDRs.
 func HostsAndPathsOverlap(broad, narrow *PreparedRule) bool {
-	if !slices.ContainsFunc(sampleHosts(narrow.Hosts), func(h string) bool { return matchesAny(broad.Hosts, h, hostMatches) }) {
+	if !slices.ContainsFunc(sampleHosts(narrow.hosts), func(h string) bool { return matchesAny(broad.hosts, h, hostMatches) }) {
 		return false
 	}
 	return slices.ContainsFunc(samplePaths(narrow.Paths), func(p string) bool { return matchesAny(broad.Paths, p, pathMatches) })
@@ -138,7 +138,10 @@ type PreparedRule struct {
 	AllowRule
 	// cidrHash is the same for the same CIDRs in any order: the sum of the hash of each.
 	cidrHash uint64
-	cidrs    *cidrSet
+	// hosts are the rule's hosts in lowercase, for hostMatches: Istio matches hosts
+	// case-insensitively, and lowering them once is cheaper than at each of the many comparisons.
+	hosts []string
+	cidrs *cidrSet
 }
 
 // PrepareRule hashes the CIDRs of rule.
@@ -147,7 +150,11 @@ func PrepareRule(rule AllowRule) *PreparedRule {
 	for _, c := range rule.CIDRs {
 		sum += maphash.String(cidrHashSeed, c)
 	}
-	return &PreparedRule{AllowRule: rule, cidrHash: sum}
+	hosts := make([]string, len(rule.Hosts))
+	for i, h := range rule.Hosts {
+		hosts[i] = strings.ToLower(h)
+	}
+	return &PreparedRule{AllowRule: rule, cidrHash: sum, hosts: hosts}
 }
 
 // Key is the same for rules with the same policy, CIDRs, hosts and paths, which give the same
@@ -209,7 +216,7 @@ func (r *PreparedRule) parse(budget *OverlapBudget) bool {
 // Bypasses is Bypasses for prepared rules. It returns false, false when budget ran out before an
 // answer.
 func (r *PreparedRule) Bypasses(narrow *PreparedRule, budget *OverlapBudget) (bypasses, ok bool) {
-	if !slices.ContainsFunc(sampleHosts(narrow.Hosts), func(h string) bool { return matchesAny(r.Hosts, h, hostMatches) }) {
+	if !slices.ContainsFunc(sampleHosts(narrow.hosts), func(h string) bool { return matchesAny(r.hosts, h, hostMatches) }) {
 		return false, true
 	}
 	if !slices.ContainsFunc(samplePaths(narrow.Paths), func(p string) bool { return matchesAny(r.Paths, p, pathMatches) }) {
@@ -351,10 +358,10 @@ func samplePaths(paths []string) []string {
 	return samples
 }
 
-// hostMatches is Istio's match of a policy host: exact (case-insensitive), "*", or a "*" prefix
-// or suffix wildcard. "*" as a sample host (a rule for all hosts) is matched only by "*".
+// hostMatches is Istio's match of a policy host: exact, "*", or a "*" prefix or suffix wildcard.
+// "*" as a sample host (a rule for all hosts) is matched only by "*". Both are lowercase (see
+// PreparedRule.hosts): Istio's match is case-insensitive.
 func hostMatches(pattern, host string) bool {
-	pattern, host = strings.ToLower(pattern), strings.ToLower(host)
 	switch {
 	case pattern == "*":
 		return true
