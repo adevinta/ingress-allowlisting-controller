@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -14,6 +15,59 @@ import (
 
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/internal"
 )
+
+// allowlistZoneReason is the Reason of the Warning Event on a Gateway whose listeners don't keep
+// allowlists apart (allowlistZoneWarning).
+const allowlistZoneReason = "AllowlistNotIsolated"
+
+// allowlistZoneWarning says why the Gateway's listeners don't keep allowlists apart, or "" when
+// they do. An Istio AP applies to the whole Gateway by host, so a route on one listener can open
+// the hostnames of another (docs/security.md): that only matters when the two let different
+// namespaces attach and their hostnames overlap, on any port. ListenerSets the Gateway allows add
+// listeners it can't see. It only warns: what the routes get doesn't change.
+func allowlistZoneWarning(gw *gatewayApiv1.Gateway) string {
+	if al := gw.Spec.AllowedListeners; al != nil && al.Namespaces != nil && al.Namespaces.From != nil &&
+		*al.Namespaces.From != gatewayApiv1.NamespacesFromNone {
+		return fmt.Sprintf("it allows ListenerSets (allowedListeners from %s): their listeners share its allowlisting zone", *al.Namespaces.From)
+	}
+	var http []gatewayApiv1.Listener
+	for _, l := range gw.Spec.Listeners {
+		if l.Protocol == gatewayApiv1.HTTPProtocolType || l.Protocol == gatewayApiv1.HTTPSProtocolType {
+			http = append(http, l)
+		}
+	}
+	for i, a := range http {
+		for _, b := range http[i+1:] {
+			if !reflect.DeepEqual(listenerNamespaces(a), listenerNamespaces(b)) && hostnamesOverlap(a.Hostname, b.Hostname) {
+				return fmt.Sprintf("listeners %s and %s let different namespaces attach and their hostnames overlap", a.Name, b.Name)
+			}
+		}
+	}
+	return ""
+}
+
+// listenerNamespaces is the listener's allowedRoutes.namespaces, with Gateway API's default (Same).
+func listenerNamespaces(l gatewayApiv1.Listener) gatewayApiv1.RouteNamespaces {
+	same := gatewayApiv1.NamespacesFromSame
+	ns := gatewayApiv1.RouteNamespaces{From: &same}
+	if l.AllowedRoutes != nil && l.AllowedRoutes.Namespaces != nil {
+		ns = *l.AllowedRoutes.Namespaces
+		if ns.From == nil {
+			ns.From = &same
+		}
+	}
+	return ns
+}
+
+// hostnamesOverlap reports whether some hostname matches both listener hostnames. A listener
+// without hostname matches all.
+func hostnamesOverlap(a, b *gatewayApiv1.Hostname) bool {
+	if a == nil || b == nil {
+		return true
+	}
+	_, ok := intersectHostnames(string(*a), string(*b))
+	return ok
+}
 
 // namespaceLabels returns the labels of namespace for allowedRoutes namespace selectors. It reads
 // the cache of Namespace metadata, which the HTTPRoute controller watches: a label change
@@ -32,11 +86,7 @@ func (r *HTTPRouteAllowlistingReconciler) namespaceLabels(ctx context.Context, n
 // routeHostnamesOnParentRef returns the route's hostnames the Gateway routes for it through this
 // parentRef, following the Gateway API attachment rules on the listeners the parentRef targets
 // (sectionName, port): allowedRoutes.kinds, allowedRoutes.namespaces, and the listeners'
-// hostnames. reason is "" when the route is attached, else why it isn't. With byHost, for a writer
-// whose policy applies to the whole Gateway by host (Istio), withheld are the hostnames left out
-// because another listener serves them too (see foreignHostnames), as "hostname (listener name)".
-// A Traefik Middleware is on the route itself, so another listener's hosts are no concern there,
-// and leaving them out would only drop the route's own allowlist.
+// hostnames. reason is "" when the route is attached, else why it isn't.
 //
 // A route the Gateway doesn't accept serves no traffic there, and the hostnames a listener doesn't
 // match are ignored for routing. But an Istio AuthorizationPolicy targets the whole Gateway by host,
@@ -45,7 +95,7 @@ func (r *HTTPRouteAllowlistingReconciler) namespaceLabels(ctx context.Context, n
 //
 // A route without hostnames is attached with none: it gets no policy (see Apply), as it would
 // cover every host of the listener.
-func (r *HTTPRouteAllowlistingReconciler) routeHostnamesOnParentRef(ctx context.Context, route *gatewayApiv1.HTTPRoute, ref gatewayApiv1.ParentReference, gw *gatewayApiv1.Gateway, byHost bool) (hostnames, withheld []string, reason string, err error) {
+func (r *HTTPRouteAllowlistingReconciler) routeHostnamesOnParentRef(ctx context.Context, route *gatewayApiv1.HTTPRoute, ref gatewayApiv1.ParentReference, gw *gatewayApiv1.Gateway) (hostnames []string, reason string, err error) {
 	var listeners []gatewayApiv1.Listener
 	for _, l := range gw.Spec.Listeners {
 		if ref.SectionName != nil && l.Name != *ref.SectionName {
@@ -59,81 +109,30 @@ func (r *HTTPRouteAllowlistingReconciler) routeHostnamesOnParentRef(ctx context.
 		}
 		ok, err := r.listenerAllowsNamespace(ctx, l, route.Namespace, gw.Namespace)
 		if err != nil {
-			return nil, nil, "", err
+			return nil, "", err
 		}
 		if ok {
 			listeners = append(listeners, l)
 		}
 	}
 	if len(listeners) == 0 {
-		return nil, nil, "it is not allowed by the listeners (allowedRoutes)", nil
+		return nil, "it is not allowed by the listeners (allowedRoutes)", nil
 	}
 	hostnames = attachedHostnames(route.Spec.Hostnames, listeners)
 	if len(route.Spec.Hostnames) > 0 && len(hostnames) == 0 {
-		return nil, nil, "none of its hostnames matches the hostnames of the listeners that allow it", nil
+		return nil, "none of its hostnames matches the hostnames of the listeners that allow it", nil
 	}
-	if !byHost {
-		return hostnames, nil, "", nil
-	}
-	hostnames, withheld, err = r.foreignHostnames(ctx, route, gw, hostnames)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	if len(route.Spec.Hostnames) > 0 && len(hostnames) == 0 {
-		return nil, withheld, "all its hostnames are also served by listeners that don't allow it: " + strings.Join(withheld, ", "), nil
-	}
-	return hostnames, withheld, "", nil
-}
-
-// foreignHostnames splits hostnames into those the route's policy may have, and those another
-// listener of gw also matches while it doesn't allow the route (allowedRoutes), as
-// "hostname (listener name)". An Istio AP applies to the whole Gateway by host, on every listener
-// and port, so such a host in the route's policy would open that listener's routes for it to the
-// route's CIDRs. Listener hostname precedence doesn't help there: Gateway API sends the request to
-// the more specific listener, but the AP still matches its host. Only HTTP and HTTPS listeners
-// count: an AP rule with hosts matches HTTP requests only.
-func (r *HTTPRouteAllowlistingReconciler) foreignHostnames(ctx context.Context, route *gatewayApiv1.HTTPRoute, gw *gatewayApiv1.Gateway, hostnames []string) (kept, withheld []string, err error) {
-	var foreign []gatewayApiv1.Listener
-	for _, l := range gw.Spec.Listeners {
-		if l.Protocol != gatewayApiv1.HTTPProtocolType && l.Protocol != gatewayApiv1.HTTPSProtocolType {
-			continue
-		}
-		allows := listenerAllowsHTTPRoute(l)
-		if allows {
-			if allows, err = r.listenerAllowsNamespace(ctx, l, route.Namespace, gw.Namespace); err != nil {
-				return nil, nil, err
-			}
-		}
-		if !allows {
-			foreign = append(foreign, l)
-		}
-	}
-	for _, h := range hostnames {
-		i := slices.IndexFunc(foreign, func(l gatewayApiv1.Listener) bool {
-			if l.Hostname == nil || *l.Hostname == "" {
-				return true // a listener without hostname serves every host
-			}
-			_, overlap := intersectHostnames(string(*l.Hostname), h)
-			return overlap
-		})
-		if i < 0 {
-			kept = append(kept, h)
-			continue
-		}
-		withheld = append(withheld, fmt.Sprintf("%s (listener %s)", h, foreign[i].Name))
-	}
-	return kept, withheld, nil
+	return hostnames, "", nil
 }
 
 // routeHostnamesOnGateway is routeHostnamesOnParentRef over all of the route's parentRefs to gw:
-// the union of their hostnames, attached if any of them is. For merged policies, which are Istio
-// APs: byHost.
+// the union of their hostnames, attached if any of them is.
 func (r *HTTPRouteAllowlistingReconciler) routeHostnamesOnGateway(ctx context.Context, route *gatewayApiv1.HTTPRoute, gw *gatewayApiv1.Gateway) (hostnames []string, attached bool, err error) {
 	for _, ref := range gateway.GatewayParentRefs(route) {
 		if string(ref.Name) != gw.Name || gateway.ParentNamespace(route, ref) != gw.Namespace {
 			continue
 		}
-		hosts, _, reason, err := r.routeHostnamesOnParentRef(ctx, route, ref, gw, true)
+		hosts, reason, err := r.routeHostnamesOnParentRef(ctx, route, ref, gw)
 		if err != nil {
 			return nil, false, err
 		}
