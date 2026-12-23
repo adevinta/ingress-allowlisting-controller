@@ -70,6 +70,8 @@ func main() {
 	var serviceSupportEnabled bool
 	var httpRouteSupportEnabled bool
 	var httpRouteLabelSelector string
+	istioWriterEnabled := true
+	traefikWriterEnabled := true
 	var secretLabelSelector string
 	var as string
 	var annotationPrefix string
@@ -113,6 +115,8 @@ func main() {
 	flagGroup("HTTPRoute (Istio / Traefik)", func() {
 		flag.BoolVar(&httpRouteSupportEnabled, "httproute-support-enabled", false, "Enable HTTPRoute support for the controller")
 		flag.StringVar(&httpRouteLabelSelector, "httproute-label-selector", "", "Label selector to filter HTTPRoutes watched by the controller (e.g. 'app.kubernetes.io/managed-by=my-team'). Restricts the informer cache at the API server level.")
+		flag.BoolVar(&istioWriterEnabled, "istio-writer-enabled", istioWriterEnabled, "Write Istio AuthorizationPolicies for HTTPRoutes on Istio Gateways, when the security.istio.io CRDs are installed. false leaves the Istio HTTPRoute writer out (chart: httproute.istio); an HTTPRoute on an Istio Gateway then gets no allowlist, only an AllowlistNotApplied Event. Gateway-level policies follow --gateway-support-enabled.")
+		flag.BoolVar(&traefikWriterEnabled, "traefik-writer-enabled", traefikWriterEnabled, "Write Traefik Middlewares for HTTPRoutes on Traefik Gateways, when the traefik.io CRDs are installed. false leaves the Traefik writer out, so the controller needs neither patch on HTTPRoutes nor write on Middlewares (chart: httproute.traefik); an HTTPRoute on a Traefik Gateway then gets no allowlist, only an AllowlistNotApplied Event.")
 	})
 	flagGroup("Ingress (nginx)", func() {
 		flag.BoolVar(&ingressSupportEnabled, "ingress-support-enabled", false, "Enable Ingress support for the controller")
@@ -168,7 +172,7 @@ func main() {
 	}
 
 	// nil client is fine here — writers are only used to call RequiredPermissions(), not for K8s ops.
-	l4Writers, l7Writers := controllers.BuildWriterRegistries(nil, preflightMapper, "preflight", resolvers.CidrResolver{AnnotationPrefix: annotationPrefix})
+	l4Writers, l7Writers := controllers.BuildWriterRegistries(nil, preflightMapper, "preflight", resolvers.CidrResolver{AnnotationPrefix: annotationPrefix}, istioWriterEnabled, traefikWriterEnabled)
 	features := rbacFeatures{
 		ingress:          ingressSupportEnabled,
 		gateway:          gatewaySupportEnabled,
@@ -242,6 +246,8 @@ func main() {
 		AnnotationPrefix:        annotationPrefix,
 		CIDRSource:              cidrSource,
 		HTTPRouteSelector:       httpRouteSelector,
+		IstioWriterDisabled:     !istioWriterEnabled,
+		TraefikWriterDisabled:   !traefikWriterEnabled,
 	}); err != nil {
 		setupLog.Fatal(err, "unable to setup controllers")
 	}

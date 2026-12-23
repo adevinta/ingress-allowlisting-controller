@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -14,8 +15,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers"
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
 )
@@ -330,4 +334,174 @@ func TestRBACGrantsNothingBeyondWhatIsUsed(t *testing.T) {
 		}
 		assert.Empty(t, grantedBeyond(all, required))
 	})
+}
+
+// TestChartTraefikPermissionsOptional verifies the httproute.traefik value: with it on (the
+// default) the chart grants the Traefik writer's two extra permissions, patch on every HTTPRoute
+// and write on traefik.io Middlewares; with it off, neither is granted, the shared read
+// permissions stay, and the controller gets --traefik-writer-enabled=false, so its preflight
+// doesn't ask for what the chart no longer grants.
+func TestChartTraefikPermissionsOptional(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	render := func(set string) (string, []rbacv1.PolicyRule) {
+		out, err := exec.Command("helm", "template", "test", "../../helm-chart/ingress-allowlisting-controller", "--namespace", "iac-test",
+			"--set", set).Output()
+		require.NoError(t, err)
+		return string(out), parseRoles(t, out).cluster
+	}
+
+	for _, tc := range []struct {
+		name, set string
+		traefik   bool
+	}{
+		{"on", "httproute.enabled=true,httproute.traefik=true", true},
+		{"off", "httproute.enabled=true,httproute.traefik=false", false},
+		{"the default", "httproute.enabled=true", true}, // on, so Traefik users don't break on upgrade
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, rules := render(tc.set)
+
+			patch, middlewares, routesRead, istio := false, false, false, false
+			for _, r := range rules {
+				if slices.Contains(r.Resources, "httproutes") {
+					routesRead = routesRead || slices.Contains(r.Verbs, "get")
+					patch = patch || slices.Contains(r.Verbs, "patch")
+				}
+				if slices.Contains(r.Resources, "middlewares") {
+					middlewares = true
+				}
+				if slices.Contains(r.Resources, "authorizationpolicies") {
+					istio = istio || slices.Contains(r.Verbs, "get")
+				}
+			}
+			assert.True(t, routesRead, "both writers read HTTPRoutes")
+			assert.True(t, istio, "the Istio writer's permissions stay")
+			assert.Equal(t, tc.traefik, patch, "patch on httproutes, the Traefik filter's")
+			assert.Equal(t, tc.traefik, middlewares, "the Traefik Middlewares")
+			assert.Equal(t, !tc.traefik, strings.Contains(out, `"--traefik-writer-enabled=false"`),
+				"the controller leaves the Traefik writer out exactly when the chart doesn't grant its permissions")
+			assert.NotContains(t, out, "--istio-writer-enabled", "the Istio writer stays on by default")
+		})
+	}
+}
+
+// TestChartIstioWriterOptional verifies that httproute.istio=false passes --istio-writer-enabled=false,
+// and only with HTTPRoute support.
+func TestChartIstioWriterOptional(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	render := func(set string) (string, []rbacv1.PolicyRule) {
+		out, err := exec.Command("helm", "template", "test", "../../helm-chart/ingress-allowlisting-controller", "--namespace", "iac-test",
+			"--set", set).Output()
+		require.NoError(t, err)
+		return string(out), parseRoles(t, out).cluster
+	}
+	on, _ := render("httproute.enabled=true")
+	off, _ := render("httproute.enabled=true,httproute.istio=false")
+	assert.NotContains(t, on, "--istio-writer-enabled")
+	assert.Contains(t, off, `"--istio-writer-enabled=false"`)
+
+	disabled, _ := render("httproute.enabled=false,httproute.istio=false")
+	assert.NotContains(t, disabled, "--istio-writer-enabled", "no HTTPRoute flags without HTTPRoute support")
+}
+
+// TestWriterFlagsLeaveWritersOut verifies that --istio-writer-enabled and --traefik-writer-enabled
+// each leave only their own HTTPRoute writer out, even with the CRDs installed, and that the
+// preflight then doesn't ask for that writer's permissions: the controller starts with the chart's
+// httproute.istio=false or httproute.traefik=false.
+func TestWriterFlagsLeaveWritersOut(t *testing.T) {
+	mapper := meta.NewDefaultRESTMapper(nil)
+	mapper.Add(schema.GroupVersionKind{Group: "traefik.io", Version: "v1alpha1", Kind: "Middleware"}, meta.RESTScopeNamespace)
+	mapper.Add(schema.GroupVersionKind{Group: "security.istio.io", Version: "v1", Kind: "AuthorizationPolicy"}, meta.RESTScopeNamespace)
+	resolver := resolvers.CidrResolver{AnnotationPrefix: "ipam.adevinta.com"}
+	isAP := func(p writers.Permission) bool { return p.Resource == "authorizationpolicies" }
+	isMiddleware := func(p writers.Permission) bool { return p.Resource == "middlewares" }
+
+	for _, istio := range []bool{true, false} {
+		for _, traefik := range []bool{true, false} {
+			l4, l7 := controllers.BuildWriterRegistries(nil, mapper, "preflight", resolver, istio, traefik)
+			_, hasIstio := l7[writers.IstioControllerName]
+			_, hasTraefik := l7[writers.TraefikControllerName]
+			_, hasIstioGateway := l4[writers.IstioControllerName]
+			assert.Equal(t, istio, hasIstio, "istio=%v traefik=%v: the Istio HTTPRoute writer follows its flag", istio, traefik)
+			assert.Equal(t, traefik, hasTraefik, "istio=%v traefik=%v: the Traefik writer follows its flag", istio, traefik)
+			assert.True(t, hasIstioGateway, "istio=%v traefik=%v: the Istio Gateway writer follows --gateway-support-enabled only", istio, traefik)
+
+			perms := requiredPermissions(rbacFeatures{httpRoute: true}, l4, l7)
+			assert.Equal(t, istio, slices.ContainsFunc(perms, isAP), "istio=%v traefik=%v: AuthorizationPolicies", istio, traefik)
+			assert.Equal(t, traefik, slices.Contains(perms, writers.Permission{Group: "gateway.networking.k8s.io", Resource: "httproutes", Verb: "patch"}), "istio=%v traefik=%v: patch on httproutes", istio, traefik)
+			assert.Equal(t, traefik, slices.ContainsFunc(perms, isMiddleware), "istio=%v traefik=%v: Middlewares", istio, traefik)
+
+			perms = requiredPermissions(rbacFeatures{httpRoute: true, gateway: true}, l4, l7)
+			assert.True(t, slices.ContainsFunc(perms, isAP), "istio=%v traefik=%v: the Gateway writer still needs AuthorizationPolicies", istio, traefik)
+		}
+	}
+}
+
+// TestChartWithoutTraefikGrantsWhatThePreflightAsks verifies that httproute.traefik=false doesn't
+// stop the controller at startup on a cluster with the Traefik CRDs: the chart then passes
+// --traefik-writer-enabled=false, and every permission the preflight asks for without the Traefik
+// writer is still granted.
+func TestChartWithoutTraefikGrantsWhatThePreflightAsks(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	const ns = "iac-test"
+	out, err := exec.Command("helm", "template", "test", "../../helm-chart/ingress-allowlisting-controller", "--namespace", ns,
+		"--set", "ingress.enabled=true,gateway.enabled=true,httproute.enabled=true,httproute.traefik=false,networkpolicy.enabled=true,service.enabled=true,httpHeadersEnabled=true,cidrSource.allowlist={https://a.example.com},leaderElection.enabled=true").Output()
+	require.NoError(t, err)
+	require.Contains(t, string(out), `"--traefik-writer-enabled=false"`)
+
+	mapper := meta.NewDefaultRESTMapper(nil)
+	mapper.Add(schema.GroupVersionKind{Group: "traefik.io", Version: "v1alpha1", Kind: "Middleware"}, meta.RESTScopeNamespace)
+	mapper.Add(schema.GroupVersionKind{Group: "security.istio.io", Version: "v1", Kind: "AuthorizationPolicy"}, meta.RESTScopeNamespace)
+	l4, l7 := controllers.BuildWriterRegistries(nil, mapper, "preflight", resolvers.CidrResolver{AnnotationPrefix: "ipam.adevinta.com"}, true, false)
+
+	rules := parseRoles(t, out)
+	features := allFeatures
+	features.leaderElectionNamespace = ns
+	features.headersNamespace = ns
+	for _, p := range requiredPermissions(features, l4, l7) {
+		assert.True(t, granted(rules, p), "not granted by the chart with httproute.traefik=false: %+v", p)
+	}
+}
+
+// TestChartGrantsWhatTheWritersUse verifies, for every combination of gateway.enabled,
+// httproute.istio and httproute.traefik on a cluster with both CRDs, that the chart grants every
+// permission the preflight then asks for (or the controller wouldn't start), and nothing more: no
+// AuthorizationPolicy access with only Traefik routes allowlisted, for example.
+func TestChartGrantsWhatTheWritersUse(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm not installed")
+	}
+	mapper := meta.NewDefaultRESTMapper(nil)
+	mapper.Add(schema.GroupVersionKind{Group: "traefik.io", Version: "v1alpha1", Kind: "Middleware"}, meta.RESTScopeNamespace)
+	mapper.Add(schema.GroupVersionKind{Group: "security.istio.io", Version: "v1", Kind: "AuthorizationPolicy"}, meta.RESTScopeNamespace)
+	resolver := resolvers.CidrResolver{AnnotationPrefix: "ipam.adevinta.com"}
+
+	for _, gateway := range []bool{true, false} {
+		for _, istio := range []bool{true, false} {
+			for _, traefik := range []bool{true, false} {
+				t.Run(fmt.Sprintf("gateway=%v istio=%v traefik=%v", gateway, istio, traefik), func(t *testing.T) {
+					out, err := exec.Command("helm", "template", "test", "../../helm-chart/ingress-allowlisting-controller", "--namespace", "iac-test",
+						"--set", fmt.Sprintf("gateway.enabled=%v,httproute.enabled=true,httproute.istio=%v,httproute.traefik=%v", gateway, istio, traefik)).Output()
+					require.NoError(t, err)
+					rules := parseRoles(t, out)
+
+					// The writers the controller registers with the flags this render passes.
+					l4, l7 := controllers.BuildWriterRegistries(nil, mapper, "preflight", resolver,
+						!strings.Contains(string(out), `"--istio-writer-enabled=false"`),
+						!strings.Contains(string(out), `"--traefik-writer-enabled=false"`))
+					required := requiredPermissions(rbacFeatures{gateway: gateway, httpRoute: true}, l4, l7)
+					for _, p := range required {
+						assert.True(t, granted(rules, p), "not granted: %+v", p)
+					}
+					assert.Empty(t, grantedBeyond(rules.cluster, required), "granted but not used")
+				})
+			}
+		}
+	}
 }

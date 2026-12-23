@@ -76,6 +76,19 @@ gateway:
 httproute:
   enabled: false
   labelSelector: ""
+  # istio: allowlist HTTPRoutes on Istio Gateways. false turns the Istio HTTPRoute writer off
+  # (--istio-writer-enabled=false): a route annotated on an Istio Gateway then gets no allowlist,
+  # only an AllowlistNotApplied Event. It also drops the AuthorizationPolicy permissions, unless
+  # gateway.enabled needs them for the Gateway-level policies.
+  # Turning a writer off leaves the policies it wrote before in place, and they no longer
+  # follow CIDR changes: delete them by hand.
+  istio: true
+  # traefik: allowlist HTTPRoutes on Traefik Gateways. The Traefik writer patches routes to
+  # manage its Middleware filter, so this grants patch on every HTTPRoute and write on traefik.io
+  # Middlewares. false also turns the writer off (--traefik-writer-enabled=false), so the
+  # controller doesn't ask for them. Set it to false only on a cluster with no Traefik Gateway:
+  # a route annotated on one then gets no allowlist, only an AllowlistNotApplied Event.
+  traefik: true
 
 networkpolicy:
   enabled: false

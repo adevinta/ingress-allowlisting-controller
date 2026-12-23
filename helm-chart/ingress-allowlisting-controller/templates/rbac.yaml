@@ -54,10 +54,22 @@ rules:
   verbs: ["list", "get", "watch", "create", "update", "delete"]
 {{- end }}
 {{- if .Values.httproute.enabled }}
-# patch: the Traefik writer adds and removes its Middleware filter on the route with a patch.
 - apiGroups: ["gateway.networking.k8s.io"]
   resources: ["httproutes"]
-  verbs: ["list", "get", "watch", "patch"]
+  verbs: ["list", "get", "watch"]
+{{-   if .Values.httproute.traefik }}
+# Only the Traefik writer writes Middlewares. On a cluster without the traefik.io CRDs the rule
+# grants nothing anyway; with them it is live write access only this writer needs.
+- apiGroups: ["traefik.io"]
+  resources: ["middlewares"]
+  verbs: ["list", "get", "watch", "create", "update", "delete"]
+# patch: the Traefik writer adds and removes its Middleware filter on the route with a patch. The
+# Istio writer doesn't patch routes; on an Istio-only cluster this is the one permission of the
+# block the Gateway API CRDs make real and nothing uses.
+- apiGroups: ["gateway.networking.k8s.io"]
+  resources: ["httproutes"]
+  verbs: ["patch"]
+{{-   end }}
 - apiGroups: ["gateway.networking.k8s.io"]
   resources: ["gateways", "gatewayclasses"]
   verbs: ["list", "get", "watch"]
@@ -66,12 +78,13 @@ rules:
 - apiGroups: [""]
   resources: ["namespaces"]
   verbs: ["get", "list", "watch"]
+{{-   if .Values.httproute.istio }}
+# Only the Istio writer writes AuthorizationPolicies for routes. gateway.enabled grants the same
+# rule for the Gateway-level ones.
 - apiGroups: ["security.istio.io"]
   resources: ["authorizationpolicies"]
   verbs: ["list", "get", "watch", "create", "update", "delete"]
-- apiGroups: ["traefik.io"]
-  resources: ["middlewares"]
-  verbs: ["list", "get", "watch", "create", "update", "delete"]
+{{-   end }}
 {{- end }}
 ---
 # Namespace editors and admins manage the CIDRs of their namespace. Not the status (the
