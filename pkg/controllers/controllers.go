@@ -3,12 +3,11 @@ package controllers
 import (
 	"context"
 	"fmt"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"strings"
 
 	log "github.com/adevinta/go-log-toolkit"
 	"github.com/go-logr/logr"
-	corev1 "k8s.io/api/core/v1"
-	netv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -24,8 +23,6 @@ import (
 	ipamv1alpha1 "github.com/adevinta/ingress-allowlisting-controller/pkg/apis/ipam.adevinta.com/v1alpha1"
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/writers"
 	"github.com/adevinta/ingress-allowlisting-controller/pkg/resolvers"
-
-	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 
 	istiosecurityv1 "istio.io/client-go/pkg/apis/security/v1"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -277,17 +274,12 @@ func SetupControllersWithManager(mgr ctrl.Manager, opts SetupOptions) error {
 func Scheme() (*runtime.Scheme, error) {
 	scheme := runtime.NewScheme()
 
+	// clientgoscheme registers every built-in kind - the explicit netv1 and corev1
+	// AddToScheme calls this once had were redundant.
 	if err := clientgoscheme.AddToScheme(scheme); err != nil {
 		return nil, err
 	}
-
 	if err := ipamv1alpha1.AddToScheme(scheme); err != nil {
-		return nil, err
-	}
-	if err := netv1.AddToScheme(scheme); err != nil {
-		return nil, err
-	}
-	if err := corev1.AddToScheme(scheme); err != nil {
 		return nil, err
 	}
 	if err := gatewayApiv1.Install(scheme); err != nil {
