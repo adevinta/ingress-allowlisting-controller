@@ -12,6 +12,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	gatewayApiv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	"github.com/adevinta/ingress-allowlisting-controller/pkg/controllers/internal"
 )
 
 // Whether an HTTPRoute is attached to a Gateway, and with which hostnames, depends on the
@@ -54,7 +56,7 @@ func (r *HTTPRouteAllowlistingReconciler) gatewayRouteEnqueuer() handler.EventHa
 		var requests []reconcile.Request
 		for i := range routes.Items {
 			route := &routes.Items[i]
-			if r.watchedRoute(route) && referencesGateway(route, gw.GetNamespace(), gw.GetName()) {
+			if r.watchedRoute(route) && gateway.RoutePointsToGateway(route, gw.GetName(), gw.GetNamespace()) {
 				requests = append(requests, routeRequest(route))
 			}
 		}
@@ -92,12 +94,9 @@ func (r *HTTPRouteAllowlistingReconciler) watchedRoute(route *gatewayApiv1.HTTPR
 // allowedRoutes.namespaces.from: Selector. A Gateway it can't read counts as one, so the route is
 // reconciled rather than missed.
 func (r *HTTPRouteAllowlistingReconciler) hasSelectorParent(ctx context.Context, route *gatewayApiv1.HTTPRoute) bool {
-	for _, ref := range route.Spec.ParentRefs {
-		if !isGatewayRef(ref) {
-			continue
-		}
+	for _, ref := range gateway.GatewayParentRefs(route) {
 		gw := &gatewayApiv1.Gateway{}
-		key := types.NamespacedName{Namespace: parentNamespace(route, ref), Name: string(ref.Name)}
+		key := types.NamespacedName{Namespace: gateway.ParentNamespace(route, ref), Name: string(ref.Name)}
 		if err := r.Get(ctx, key, gw); err != nil {
 			if client.IgnoreNotFound(err) != nil {
 				return true
@@ -112,29 +111,6 @@ func (r *HTTPRouteAllowlistingReconciler) hasSelectorParent(ctx context.Context,
 		}
 	}
 	return false
-}
-
-// referencesGateway reports whether a parentRef of the route names the Gateway namespace/name.
-func referencesGateway(route *gatewayApiv1.HTTPRoute, namespace, name string) bool {
-	for _, ref := range route.Spec.ParentRefs {
-		if isGatewayRef(ref) && string(ref.Name) == name && parentNamespace(route, ref) == namespace {
-			return true
-		}
-	}
-	return false
-}
-
-// isGatewayRef reports whether the parentRef is a Gateway (the default kind and group).
-func isGatewayRef(ref gatewayApiv1.ParentReference) bool {
-	return (ref.Kind == nil || *ref.Kind == "Gateway") && (ref.Group == nil || *ref.Group == gatewayApiv1.GroupName)
-}
-
-// parentNamespace is the namespace of the parentRef: the route's own unless it names one.
-func parentNamespace(route *gatewayApiv1.HTTPRoute, ref gatewayApiv1.ParentReference) string {
-	if ref.Namespace != nil {
-		return string(*ref.Namespace)
-	}
-	return route.Namespace
 }
 
 func routeRequest(route *gatewayApiv1.HTTPRoute) reconcile.Request {

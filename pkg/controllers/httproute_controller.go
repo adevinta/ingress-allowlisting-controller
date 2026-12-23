@@ -255,10 +255,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 	}
 
 	for _, ref := range parentRefs {
-		gatewayNS := httproute.Namespace
-		if ref.Namespace != nil {
-			gatewayNS = string(*ref.Namespace)
-		}
+		gatewayNS := gateway.ParentNamespace(&httproute, ref)
 		gateway := &gatewayApiv1.Gateway{}
 		if err := r.Get(ctx, types.NamespacedName{Name: string(ref.Name), Namespace: gatewayNS}, gateway); err != nil {
 			if client.IgnoreNotFound(err) != nil {
@@ -773,14 +770,14 @@ func (r *HTTPRouteAllowlistingReconciler) hasMergeSibling(routes []gatewayApiv1.
 	for i := range routes {
 		key := routes[i].Annotations[r.mergeAnnotation()]
 		if key != "" && writers.LabelSafe(key) == keyLabel && r.inMergeGroup(&routes[i], key) &&
-			httproutePointsToGateway(&routes[i], gwName, gwNS) {
+			gateway.RoutePointsToGateway(&routes[i], gwName, gwNS) {
 			return true
 		}
 	}
 	return false
 }
 
-func (r *HTTPRouteAllowlistingReconciler) reconcileMergedGateway(ctx context.Context, httproute *gatewayApiv1.HTTPRoute, gateway *gatewayApiv1.Gateway, writer writers.MergeableL7PolicyWriter, mergeKey string) error {
+func (r *HTTPRouteAllowlistingReconciler) reconcileMergedGateway(ctx context.Context, httproute *gatewayApiv1.HTTPRoute, gw *gatewayApiv1.Gateway, writer writers.MergeableL7PolicyWriter, mergeKey string) error {
 	log := log.DefaultLogger.WithContext(ctx)
 
 	allRoutes := &gatewayApiv1.HTTPRouteList{}
@@ -794,12 +791,12 @@ func (r *HTTPRouteAllowlistingReconciler) reconcileMergedGateway(ctx context.Con
 		if !r.inMergeGroup(sibling, mergeKey) {
 			continue
 		}
-		if !httproutePointsToGateway(sibling, gateway.Name, gateway.Namespace) {
+		if !gateway.RoutePointsToGateway(sibling, gw.Name, gw.Namespace) {
 			continue
 		}
 		// Siblings the Gateway doesn't attach are left out of the merged AP, and the others enter it
 		// with only the hostnames the Gateway routes for them (see routeHostnamesOnParentRef).
-		hostnames, attached, err := r.routeHostnamesOnGateway(ctx, sibling, gateway)
+		hostnames, attached, err := r.routeHostnamesOnGateway(ctx, sibling, gw)
 		if err != nil {
 			return err
 		}
@@ -823,10 +820,10 @@ func (r *HTTPRouteAllowlistingReconciler) reconcileMergedGateway(ctx context.Con
 		}
 		for _, route := range confirmed.Items {
 			if !r.inMergeGroup(&route, mergeKey) ||
-				!httproutePointsToGateway(&route, gateway.Name, gateway.Namespace) {
+				!gateway.RoutePointsToGateway(&route, gw.Name, gw.Namespace) {
 				continue
 			}
-			_, attached, err := r.routeHostnamesOnGateway(ctx, &route, gateway)
+			_, attached, err := r.routeHostnamesOnGateway(ctx, &route, gw)
 			if err != nil {
 				return err
 			}
@@ -834,17 +831,17 @@ func (r *HTTPRouteAllowlistingReconciler) reconcileMergedGateway(ctx context.Con
 				return nil // cache was stale — sibling still exists, skip deletion
 			}
 		}
-		if err := writer.DeleteMerged(ctx, gateway, mergeKey); err != nil {
+		if err := writer.DeleteMerged(ctx, gw, mergeKey); err != nil {
 			return err
 		}
-		log.Debugf("Deleted merged AuthorizationPolicy for empty group %q → gateway %s/%s", mergeKey, gateway.Namespace, gateway.Name)
+		log.Debugf("Deleted merged AuthorizationPolicy for empty group %q → gateway %s/%s", mergeKey, gw.Namespace, gw.Name)
 		return nil
 	}
 
-	if err := writer.ApplyMerged(ctx, gateway, siblings, mergeKey); err != nil {
+	if err := writer.ApplyMerged(ctx, gw, siblings, mergeKey); err != nil {
 		return err
 	}
-	log.Debugf("Merged AuthorizationPolicy created/updated for merge group %q → gateway %s/%s", mergeKey, gateway.Namespace, gateway.Name)
+	log.Debugf("Merged AuthorizationPolicy created/updated for merge group %q → gateway %s/%s", mergeKey, gw.Namespace, gw.Name)
 	return nil
 }
 
@@ -888,11 +885,7 @@ func leftAGateway(old, new client.Object) bool {
 		return false
 	}
 	for _, ref := range gateway.GatewayParentRefs(oldRoute) {
-		ns := oldRoute.Namespace // a parentRef without namespace is in the route's own
-		if ref.Namespace != nil {
-			ns = string(*ref.Namespace)
-		}
-		if !gateway.RoutePointsToGateway(newRoute, string(ref.Name), ns) {
+		if !gateway.RoutePointsToGateway(newRoute, string(ref.Name), gateway.ParentNamespace(oldRoute, ref)) {
 			return true
 		}
 	}
@@ -914,10 +907,6 @@ func (r *HTTPRouteAllowlistingReconciler) enqueueMergeGroup(ctx context.Context,
 			q.Add(reconcile.Request{NamespacedName: types.NamespacedName{Namespace: member.Namespace, Name: member.Name}})
 		}
 	}
-}
-
-func httproutePointsToGateway(httproute *gatewayApiv1.HTTPRoute, gatewayName, gatewayNamespace string) bool {
-	return gateway.RoutePointsToGateway(httproute, gatewayName, gatewayNamespace)
 }
 
 // translatePaths delegates path translation to the writer if it implements PathTranslator,

@@ -27,20 +27,21 @@ func GatewayParentRefs(httproute *gatewayApiv1.HTTPRoute) []gatewayApiv1.ParentR
 	return refs
 }
 
+// ParentNamespace is the namespace of a parentRef of httproute: the route's own unless it names one.
+func ParentNamespace(httproute *gatewayApiv1.HTTPRoute, ref gatewayApiv1.ParentReference) string {
+	if ref.Namespace != nil {
+		return string(*ref.Namespace)
+	}
+	return httproute.Namespace
+}
+
 // RoutePointsToGateway reports whether httproute has a parentRef to the Gateway
 // gatewayNamespace/gatewayName. A parentRef without namespace is in the route's namespace. Used
 // by the merged-policy cleanups (startup and runtime): a route keeps a merged policy only on
 // the Gateways it points to.
 func RoutePointsToGateway(httproute *gatewayApiv1.HTTPRoute, gatewayName, gatewayNamespace string) bool {
 	for _, ref := range GatewayParentRefs(httproute) {
-		if string(ref.Name) != gatewayName {
-			continue
-		}
-		refNS := httproute.Namespace
-		if ref.Namespace != nil {
-			refNS = string(*ref.Namespace)
-		}
-		if refNS == gatewayNamespace {
+		if string(ref.Name) == gatewayName && ParentNamespace(httproute, ref) == gatewayNamespace {
 			return true
 		}
 	}

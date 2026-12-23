@@ -89,10 +89,6 @@ func (e *jsonPathEvalError) Error() string {
 
 func (e *jsonPathEvalError) Unwrap() error { return e.cause }
 
-func applyProcessor(reader io.Reader, processing ipamv1alpha1.Processing) ([]string, error) {
-	return applyProcessorWithCostLimit(reader, processing, defaultCELCostLimit)
-}
-
 // applyProcessorWithCostLimit converts the response to CIDRs, with a cap on the cost of a CEL
 // evaluation. Its time and memory are bounded by the processing child that runs it (see
 // cidr_processing_child.go); the cost limit stops most expensive expressions long before, in

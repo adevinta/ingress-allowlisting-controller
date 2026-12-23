@@ -130,11 +130,7 @@ func (r *HTTPRouteAllowlistingReconciler) foreignHostnames(ctx context.Context, 
 // APs: byHost.
 func (r *HTTPRouteAllowlistingReconciler) routeHostnamesOnGateway(ctx context.Context, route *gatewayApiv1.HTTPRoute, gw *gatewayApiv1.Gateway) (hostnames []string, attached bool, err error) {
 	for _, ref := range gateway.GatewayParentRefs(route) {
-		refNS := route.Namespace
-		if ref.Namespace != nil {
-			refNS = string(*ref.Namespace)
-		}
-		if string(ref.Name) != gw.Name || refNS != gw.Namespace {
+		if string(ref.Name) != gw.Name || gateway.ParentNamespace(route, ref) != gw.Namespace {
 			continue
 		}
 		hosts, _, reason, err := r.routeHostnamesOnParentRef(ctx, route, ref, gw, true)

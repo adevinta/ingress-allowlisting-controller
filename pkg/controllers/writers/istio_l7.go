@@ -279,10 +279,7 @@ func (w *IstioL7Writer) policyTargetsForRoute(route *gatewayApiv1.HTTPRoute) []p
 
 	var targets []policyTarget
 	for _, ref := range gateway.GatewayParentRefs(route) {
-		gwNS := route.Namespace
-		if ref.Namespace != nil {
-			gwNS = string(*ref.Namespace)
-		}
+		gwNS := gateway.ParentNamespace(route, ref)
 		target := func(paths []string) policyTarget {
 			return w.policyTarget(route.Namespace, route.Name, gwNS, string(ref.Name), paths)
 		}

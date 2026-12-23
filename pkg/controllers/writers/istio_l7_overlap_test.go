@@ -138,7 +138,7 @@ func TestBypasses(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, Bypasses(tc.broad, tc.narrow))
+			assert.Equal(t, tc.want, bypasses(tc.broad, tc.narrow))
 		})
 	}
 }
@@ -192,14 +192,14 @@ func TestOverlapBudget(t *testing.T) {
 		bypasses, ok := broad.Bypasses(narrow, budget)
 		assert.True(t, ok)
 		assert.False(t, bypasses)
-		assert.False(t, budget.Exceeded())
+		assert.False(t, budget.exceeded)
 	})
 	t.Run("too few lookups", func(t *testing.T) {
 		broad, narrow := rules()
 		budget := NewOverlapBudget(context.Background(), 100, 10_000)
 		_, ok := broad.Bypasses(narrow, budget)
 		assert.False(t, ok)
-		assert.True(t, budget.Exceeded())
+		assert.True(t, budget.exceeded)
 		_, ok = broad.Bypasses(narrow, budget)
 		assert.False(t, ok, "an exceeded budget stays exceeded")
 	})
@@ -208,7 +208,7 @@ func TestOverlapBudget(t *testing.T) {
 		budget := NewOverlapBudget(context.Background(), 10_000, 500)
 		_, ok := broad.Bypasses(narrow, budget)
 		assert.False(t, ok, "the broad rule has 1,000 CIDRs")
-		assert.True(t, budget.Exceeded())
+		assert.True(t, budget.exceeded)
 		assert.Nil(t, broad.cidrs, "and is not parsed")
 	})
 	t.Run("context done", func(t *testing.T) {
@@ -218,7 +218,7 @@ func TestOverlapBudget(t *testing.T) {
 		budget := NewOverlapBudget(ctx, 10_000, 10_000)
 		_, ok := broad.Bypasses(narrow, budget)
 		assert.False(t, ok)
-		assert.True(t, budget.Exceeded())
+		assert.True(t, budget.exceeded)
 	})
 }
 
@@ -290,7 +290,15 @@ func TestOverlapCheckMemoryIsBounded(t *testing.T) {
 			runtime.ReadMemStats(&after)
 			assert.Less(t, time.Since(start), time.Second)
 			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(100<<20), "far less than the 3 GB it took")
-			assert.Equal(t, host == "shop.example.com", budget.Exceeded(), "only rules on the same host are parsed, up to the budget")
+			assert.Equal(t, host == "shop.example.com", budget.exceeded, "only rules on the same host are parsed, up to the budget")
 		})
 	}
+}
+
+// bypasses reports whether broad lets clients reach what narrow restricts: broad matches requests
+// narrow matches (a host and a path of narrow), and lets in addresses that narrow doesn't: a CIDR
+// of broad that no CIDR of narrow contains.
+func bypasses(broad, narrow AllowRule) bool {
+	bypasses, _ := PrepareRule(broad).Bypasses(PrepareRule(narrow), nil)
+	return bypasses
 }
