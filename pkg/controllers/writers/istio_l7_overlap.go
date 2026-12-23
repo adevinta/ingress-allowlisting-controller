@@ -109,15 +109,6 @@ func (w *IstioL7Writer) RulesFor(policy string, ips, hosts, paths []string) []Al
 	return []AllowRule{{Policy: policy, Mine: true, CIDRs: ips, Hosts: hosts, Paths: paths}}
 }
 
-// Bypasses reports whether broad lets clients reach what narrow restricts: broad matches requests
-// narrow matches (a host and a path of narrow), and lets in addresses that narrow doesn't: a CIDR
-// of broad that no CIDR of narrow contains. To compare many rules, prepare each once with
-// PrepareRule and use PreparedRule.Bypasses.
-func Bypasses(broad, narrow AllowRule) bool {
-	bypasses, _ := PrepareRule(broad).Bypasses(PrepareRule(narrow), nil)
-	return bypasses
-}
-
 // HostsAndPathsOverlap is the host and path half of Bypasses, without the CIDRs: broad matches a
 // request narrow matches. It reads strings only, so it needs no budget, and its answer doesn't
 // depend on any CIDRs — the overlap warning uses it for a pair with a policy of another namespace,
@@ -180,11 +171,6 @@ type OverlapBudget struct {
 // parsed CIDRs, and stops when ctx is done.
 func NewOverlapBudget(ctx context.Context, lookups, parsed int) *OverlapBudget {
 	return &OverlapBudget{ctx: ctx, left: lookups, parseLeft: parsed}
-}
-
-// Exceeded says the budget ran out, or the context is done: the results are incomplete.
-func (b *OverlapBudget) Exceeded() bool {
-	return b != nil && b.exceeded
 }
 
 // spend takes n lookups from the budget, and reports whether they are allowed.
