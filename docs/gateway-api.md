@@ -183,17 +183,6 @@ listeners the parentRef targets (`sectionName`, `port`), the controller checks:
   labelling a namespace gives its routes their policies at once, and removing the label removes
   them.
 
-**Hostnames another listener serves are left out.** A route's AP gets a hostname only if no
-other `HTTP` or `HTTPS` listener of the Gateway, on any port, also matches it while not allowing
-the route. A listener without `hostname` matches every hostname. Take a listener `*.example.com`
-for all namespaces next to `admin.example.com` for one: a route of another namespace on the
-wildcard listener with `admin.example.com`, or with `*.example.com`, would otherwise open the
-admin hostname to its CIDRs. Gateway API sends that traffic to the admin listener, but the AP
-applies to the whole Gateway by host. The route gets a Warning Event `AllowlistNotApplied` naming
-the hostnames and the listener. If none is left, it is handled as not attached, below. `TLS` and
-`TCP` listeners don't count: an AP rule with hosts only matches HTTP requests. This is for Istio
-only: a Traefik Middleware is on the route itself, so a Traefik route keeps all its hostnames.
-
 A route the Gateway doesn't accept gets no AP or Middleware on that Gateway, and one written
 earlier is deleted. The controller logs a warning and records a Warning Event
 `AllowlistNotApplied` on the route, and in merge mode the route is left out of the merged AP.
@@ -213,6 +202,15 @@ Things to know:
   `shop.team-b.example.com` on its route and allow its own CIDRs there, since Istio ORs ALLOW
   policies by host. A Gateway's listener hostnames are checked when the route reconciles, like
   `allowedRoutes`: changing them takes effect on the route's next reconcile.
+- **A Gateway is one allowlisting zone.** The check above looks only at the listener the route
+  attaches through, not at the Gateway's other listeners. A route on a `*.example.com` listener
+  can name `admin.example.com`, the hostname of another listener that doesn't allow it, on the
+  same port or another, or of a ListenerSet attached to the Gateway. Its AP then allows its CIDRs
+  there too. To keep tenants apart, give each its own Gateway: an AP never reaches beyond its
+  Gateway. When two HTTP or HTTPS listeners of an Istio Gateway let different namespaces attach
+  and their hostnames overlap, on any port, or the Gateway allows ListenerSets, the routes'
+  reconciles record an `AllowlistNotIsolated` Warning Event on the Gateway. It only warns: what
+  the routes get doesn't change.
 - Routes on the **same** listener can still claim the same hostnames as each other, e.g. on a
   listener without `hostname` shared by tenants. A wildcard makes it wider: if team-a's route
   lists `shop.example.com` and team-b's route lists `*.example.com`, Gateway API sends the
@@ -221,8 +219,7 @@ Things to know:
   controller doesn't decide who owns a hostname: some clusters give each namespace its own
   subdomain, others let several namespaces share a domain on purpose, and no single rule fits
   both. Gateway API leaves hostname ownership to the implementation; give each tenant its own
-  listener with a `hostname` (and `allowedRoutes` for its namespace), or protect the hostnames
-  with a DENY policy (see
+  Gateway (see the previous point), or protect the hostnames with a DENY policy (see
   [security.md](security.md#protecting-a-cross-namespace-gateway-with-a-deny-policy-istio)).
 
 ### Granularity

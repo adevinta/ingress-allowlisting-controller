@@ -153,14 +153,18 @@ and some clusters share hostnames between namespaces on purpose. So:
 
 - **Namespaces run by the same people as the Gateway** can share a listener: they are trusted like
   the Gateway owner anyway.
-- **Tenants who don't trust each other** need a listener each, with a `hostname` for their
-  subdomain and `allowedRoutes` for their namespace. The controller then gives each route only the
-  hostnames of its listener, minus those another listener that doesn't allow the route also
-  matches, on any port (see
-  [Gateway API — HTTPRoute](gateway-api.md#httproute--istio-authorizationpolicy-l7)). So a shared
-  wildcard listener next to them can't open their hostnames either. Or check
-  HTTPRoute hostnames at admission (e.g. Gatekeeper or a ValidatingAdmissionPolicy, against a
-  hostname list per namespace). A constraint that covers only Ingress doesn't cover HTTPRoutes.
+- **Tenants who don't trust each other** need a Gateway each. An AP applies to the whole
+  Gateway, so all its listeners, and ListenerSets attached to it, are one allowlisting zone: a
+  namespace allowed on any listener is trusted for every hostname of the Gateway. A listener per
+  tenant (a `hostname` for their subdomain, `allowedRoutes` for their namespace) isolates them only
+  while no other listener's hostname covers theirs: the controller gives each route only the
+  hostnames of its own listener (see
+  [Gateway API — HTTPRoute](gateway-api.md#httproute--istio-authorizationpolicy-l7)), but a route
+  on a `*.example.com` listener can still name `admin.example.com` of another listener, on any
+  port; such a Gateway gets an `AllowlistNotIsolated` Warning Event. Or check HTTPRoute hostnames
+  at admission (e.g. Gatekeeper or a ValidatingAdmissionPolicy,
+  against a hostname list per namespace). A constraint that covers only Ingress doesn't cover
+  HTTPRoutes.
 - **`--httproute-label-selector` is not a boundary.** It only filters what the controller caches.
   If tenants set the label on their own routes, every tenant can opt in.
 
@@ -171,7 +175,7 @@ itself.
 **Defence in depth — combine all three layers:**
 
 1. **Namespace label selector** on the Gateway listener — controls who can attach, and so who is
-   trusted to open hostnames of that listener (see above)
+   trusted to open hostnames of that Gateway (see above)
 2. **HTTPRoute-level ALLOW policies** — add the IPs that can reach each service; on a shared
    listener, any namespace attached to it can add IPs for any of its hostnames
 3. **Gateway-level DENY policy** on unexpected hostnames — prevents gaps from missing ALLOW
