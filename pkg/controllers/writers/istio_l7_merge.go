@@ -70,6 +70,17 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 
 	cache := resolvers.NewResolutionCache()
 
+	// The distinct CIDR lists of the group, by their joined key. Members with the same list share
+	// it: a group of many routes naming one large CIDRs object holds the list once, not once per
+	// member. Their total is checked while they are collected, so the group is refused before many
+	// different large lists are held at once (see checkMergedSize).
+	type cidrList struct {
+		key   string
+		cidrs []string
+	}
+	lists := map[string]cidrList{}
+	listsTotal := 0
+
 	var tuples []mergedTuple
 	skippedNoHostnames := false
 	for _, sibling := range siblings {
@@ -94,8 +105,19 @@ func (w *IstioL7Writer) ApplyMerged(ctx context.Context, gateway *gatewayApiv1.G
 			continue
 		}
 
-		sortedIPs := util.DedupSorted(ips)
-		cidrKey := strings.Join(sortedIPs, ",")
+		// The resolver's list is sorted and has no duplicates, so the same CIDRs give the same key.
+		// The key built here is dropped when the list is known: the tuples keep the first member's.
+		key := strings.Join(ips, ",")
+		list, seen := lists[key]
+		if !seen {
+			list = cidrList{key: key, cidrs: ips}
+			lists[key] = list
+			listsTotal += len(ips)
+			if err := w.checkMergedSize(ctx, gateway, siblings, mergeKey, listsTotal); err != nil {
+				return err
+			}
+		}
+		cidrKey, sortedIPs := list.key, list.cidrs
 
 		var rawHosts []string
 		for _, h := range sibling.Spec.Hostnames {

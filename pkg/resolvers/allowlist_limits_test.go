@@ -128,7 +128,8 @@ func TestAllowlistCIDRLimit(t *testing.T) {
 }
 
 // TestAllowlistResultUnchanged verifies that the result is what it was: sorted, without
-// duplicates, and the deny-all address for an annotation whose groups give nothing.
+// duplicates, and the deny-all address for an annotation whose groups give nothing. ApplyMerged
+// relies on sorted and without duplicates: it tells members' lists apart by their joined CIDRs.
 func TestAllowlistResultUnchanged(t *testing.T) {
 	a := &ipamv1alpha1.CIDRs{ObjectMeta: metav1.ObjectMeta{Name: "a", Namespace: "ns"}, Status: ipamv1alpha1.CIDRsStatus{CIDRs: []string{"198.51.100.0/24", "192.0.2.0/24"}}}
 	b := &ipamv1alpha1.CIDRs{ObjectMeta: metav1.ObjectMeta{Name: "b", Namespace: "ns"}, Status: ipamv1alpha1.CIDRsStatus{CIDRs: []string{"192.0.2.0/24", "not-a-cidr"}}}
