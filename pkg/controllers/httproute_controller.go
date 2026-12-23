@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -289,7 +290,7 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		// Only the hostnames the Gateway routes for the route here, and no policy at all for a route
 		// it doesn't attach: an Istio AP applies to the whole Gateway by host, so one for other
 		// hostnames would allow the route's CIDRs on other routes' hosts, e.g. another tenant's.
-		hostnames, refusal, err := r.routeHostnamesOnParentRef(ctx, &httproute, ref, gateway)
+		hostnames, withheld, refusal, err := r.routeHostnamesOnParentRef(ctx, &httproute, ref, gateway, controllerName == writers.IstioControllerName)
 		if err != nil {
 			return ctrl.Result{}, err
 		}
@@ -297,6 +298,9 @@ func (r *HTTPRouteAllowlistingReconciler) Reconcile(ctx context.Context, req ctr
 		if !allowed {
 			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("not attached to gateway %s/%s, %s: no policy for it on this gateway",
 				gateway.Namespace, gateway.Name, refusal))
+		} else if len(withheld) > 0 {
+			notApplied(ctx, r.CidrResolver, "HTTPRoute", &httproute, fmt.Sprintf("on gateway %s/%s for %s: another listener serves these hostnames and doesn't allow the route, and the policy would open them there too",
+				gateway.Namespace, gateway.Name, strings.Join(withheld, ", ")))
 		}
 
 		// Mergeable writers (e.g. Istio) with a merge annotation share one AP across the group.

@@ -155,8 +155,10 @@ and some clusters share hostnames between namespaces on purpose. So:
   the Gateway owner anyway.
 - **Tenants who don't trust each other** need a listener each, with a `hostname` for their
   subdomain and `allowedRoutes` for their namespace. The controller then gives each route only the
-  hostnames of its listener (see
-  [Gateway API — HTTPRoute](gateway-api.md#httproute--istio-authorizationpolicy-l7)). Or check
+  hostnames of its listener, minus those another listener that doesn't allow the route also
+  matches, on any port (see
+  [Gateway API — HTTPRoute](gateway-api.md#httproute--istio-authorizationpolicy-l7)). So a shared
+  wildcard listener next to them can't open their hostnames either. Or check
   HTTPRoute hostnames at admission (e.g. Gatekeeper or a ValidatingAdmissionPolicy, against a
   hostname list per namespace). A constraint that covers only Ingress doesn't cover HTTPRoutes.
 - **`--httproute-label-selector` is not a boundary.** It only filters what the controller caches.

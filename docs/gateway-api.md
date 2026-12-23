@@ -183,6 +183,17 @@ listeners the parentRef targets (`sectionName`, `port`), the controller checks:
   labelling a namespace gives its routes their policies at once, and removing the label removes
   them.
 
+**Hostnames another listener serves are left out.** A route's AP gets a hostname only if no
+other `HTTP` or `HTTPS` listener of the Gateway, on any port, also matches it while not allowing
+the route. A listener without `hostname` matches every hostname. Take a listener `*.example.com`
+for all namespaces next to `admin.example.com` for one: a route of another namespace on the
+wildcard listener with `admin.example.com`, or with `*.example.com`, would otherwise open the
+admin hostname to its CIDRs. Gateway API sends that traffic to the admin listener, but the AP
+applies to the whole Gateway by host. The route gets a Warning Event `AllowlistNotApplied` naming
+the hostnames and the listener. If none is left, it is handled as not attached, below. `TLS` and
+`TCP` listeners don't count: an AP rule with hosts only matches HTTP requests. This is for Istio
+only: a Traefik Middleware is on the route itself, so a Traefik route keeps all its hostnames.
+
 A route the Gateway doesn't accept gets no AP or Middleware on that Gateway, and one written
 earlier is deleted. The controller logs a warning and records a Warning Event
 `AllowlistNotApplied` on the route, and in merge mode the route is left out of the merged AP.
