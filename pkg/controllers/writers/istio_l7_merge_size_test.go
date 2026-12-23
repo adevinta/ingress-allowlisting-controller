@@ -90,3 +90,35 @@ func testMember(t *testing.T, c client.Client, name, cidr string) *gatewayApiv1.
 	route.Annotations["ipam.adevinta.com/allowlist-group"] = name
 	return route
 }
+
+// TestApplyMergedSharesOneListBetweenMembers verifies that many members naming the same CIDRs
+// object give one rule with the list once and every member's host, and count once against the
+// size limit: the group holds the list once, not once per member.
+func TestApplyMergedSharesOneListBetweenMembers(t *testing.T) {
+	ctx := context.Background()
+	cidrs := hostCIDRs(0, resolvers.MaxAllowlistCIDRs) // at the limit: once is allowed
+	gw := testGateway("gw", "gw-ns")
+	c := fake.NewClientBuilder().WithScheme(istioL7Scheme).WithObjects(testCIDRs("big", "ns", cidrs...), gw).Build()
+	var siblings []*gatewayApiv1.HTTPRoute
+	var hosts []string
+	for i := range 20 {
+		route := testRoute(fmt.Sprintf("r%02d", i), "ns", fmt.Sprintf("r%02d.example.com", i))
+		route.Annotations["ipam.adevinta.com/allowlist-group"] = "big"
+		siblings = append(siblings, route)
+		hosts = append(hosts, fmt.Sprintf("r%02d.example.com", i))
+	}
+
+	require.NoError(t, newIstioL7Writer(c).ApplyMerged(ctx, gw, siblings, "shared"))
+
+	aps := &istiosecurityv1.AuthorizationPolicyList{}
+	require.NoError(t, c.List(ctx, aps, client.InNamespace("gw-ns")))
+	require.Len(t, aps.Items, 1)
+	rules := aps.Items[0].Spec.Rules
+	require.Len(t, rules, 1, "one rule for the one list")
+	assert.Len(t, rules[0].From[0].Source.RemoteIpBlocks, len(cidrs))
+	var got []string
+	for _, to := range rules[0].To {
+		got = append(got, to.Operation.Hosts...)
+	}
+	assert.ElementsMatch(t, hosts, got)
+}
