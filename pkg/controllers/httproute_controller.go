@@ -863,7 +863,8 @@ func (r *HTTPRouteAllowlistingReconciler) mergeSiblingEnqueuer() handler.EventHa
 }
 
 // leftMergeGroup reports whether the update of a route from old to new makes it leave its merge
-// group key: the key changed, or the route started being deleted.
+// group key: the key changed, the route started being deleted, or it stopped pointing to a Gateway:
+// the members left there must rebuild that Gateway's merged policy.
 func (r *HTTPRouteAllowlistingReconciler) leftMergeGroup(old, new client.Object) (key string, left bool) {
 	key = old.GetAnnotations()[r.mergeAnnotation()]
 	if key == "" {
@@ -871,7 +872,27 @@ func (r *HTTPRouteAllowlistingReconciler) leftMergeGroup(old, new client.Object)
 	}
 	keyChanged := new.GetAnnotations()[r.mergeAnnotation()] != key
 	deleting := old.GetDeletionTimestamp().IsZero() && !new.GetDeletionTimestamp().IsZero()
-	return key, keyChanged || deleting
+	return key, keyChanged || deleting || leftAGateway(old, new)
+}
+
+// leftAGateway reports whether old points to a Gateway new doesn't. A sectionName or port change
+// on the same Gateway, or an added parentRef, is not leaving one.
+func leftAGateway(old, new client.Object) bool {
+	oldRoute, ok := old.(*gatewayApiv1.HTTPRoute)
+	newRoute, ok2 := new.(*gatewayApiv1.HTTPRoute)
+	if !ok || !ok2 {
+		return false
+	}
+	for _, ref := range gateway.GatewayParentRefs(oldRoute) {
+		ns := oldRoute.Namespace // a parentRef without namespace is in the route's own
+		if ref.Namespace != nil {
+			ns = string(*ref.Namespace)
+		}
+		if !gateway.RoutePointsToGateway(newRoute, string(ref.Name), ns) {
+			return true
+		}
+	}
+	return false
 }
 
 // enqueueMergeGroup enqueues the members of merge group key other than route, which left it.
