@@ -17,7 +17,12 @@ jobs:
 
   automerge:
     runs-on: ubuntu-latest
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    # Dependabot opened the PR and pushed the commit this run is for. The PR's opener stays
+    # dependabot[bot] when a collaborator pushes onto its branch (or clicks Update branch), but that
+    # run's actor is the collaborator: it is skipped, and the PR waits for a human. Unlike a
+    # commit's author or committer, which come from email addresses anyone can set, the actor
+    # can't be forged.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
     steps:
     - name: Dependabot metadata
       id: metadata
@@ -74,6 +79,8 @@ jobs:
         echo "fixed by the PR: ${fixed:-none}"
         echo "fixed=${fixed}" >> "$GITHUB_OUTPUT"
 
+    # Approval and merge are pinned to the commit this run checked: a commit pushed while it ran
+    # (govulncheck takes minutes), or before a re-run of it, is not approved or merged by it.
     - name: Approve and merge
       if: >-
         (steps.metadata.outputs.package-ecosystem == 'gomod' && steps.fixes.outputs.fixed != '') ||
@@ -82,8 +89,11 @@ jobs:
          steps.metadata.outputs.update-type == 'version-update:semver-patch')
       env:
         PR_URL: ${{ github.event.pull_request.html_url }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         FIXED: ${{ steps.fixes.outputs.fixed }}
       run: |
-        gh pr review --approve --body "Automatic: ${FIXED:+fixes called vulnerabilities ${FIXED}}${FIXED:-golang patch update}" "$PR_URL"
-        gh pr merge --auto "$PR_URL"
+        gh api "repos/${{ github.repository }}/pulls/$PR_NUMBER/reviews" -f event=APPROVE -f commit_id="$HEAD_SHA" \
+          -f body="Automatic: ${FIXED:+fixes called vulnerabilities ${FIXED}}${FIXED:-golang patch update}"
+        gh pr merge --auto --match-head-commit "$HEAD_SHA" "$PR_URL"
