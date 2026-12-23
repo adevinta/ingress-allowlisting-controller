@@ -408,6 +408,14 @@ out at once: the group's other members rebuild the merged AP without it, and the
 deletes it — on the leaving route's own next reconcile, so a member that changes its key or moves
 to another Gateway takes the old AP with it, without waiting for a restart.
 
+**A route being deleted loses its allowlist at once.** When an HTTPRoute gets a
+`deletionTimestamp`, the controller deletes its policies (and its Traefik filter) and takes it out
+of its merge group, even while finalizers keep the object. If the gateway still routes it until it
+is gone, it is served without its allowlist: denied when the Gateway has other ALLOW policies, such
+as a Gateway-level allowlist; open on Istio if its policy was the Gateway's last one, and on
+Traefik. Usually this lasts seconds. A finalizer that never goes away keeps it so until it is
+removed.
+
 > **A route annotated for two instances** (under both prefixes) gets an Istio AP from each, and
 > Istio combines ALLOW policies with OR: the route allows the union of both allowlists. Annotate a
 > route for one instance only.
